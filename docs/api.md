@@ -19,11 +19,17 @@ Capture screenshot with optional compression and window information.
 - `grid_step` (int): Grid step in screen pixels, default 100
 - `save_path` (str): Save the screenshot (after scaling/grid) to this path on the Windows host;
   `.png` writes PNG, `.jpg`/`.jpeg` writes JPEG, a directory/trailing slash creates a timestamped file
+- `uia` (bool): Enumerate interactive elements via UI Automation, default true.
+  Set false only if UIA causes problems (slow/hangs/app not supported); false
+  uses the legacy Win32 child-window enumeration.
 
 **Returns:**
 - Base64 encoded JPEG image
 - Window list with titles and positions
-- UI element information
+- Interactive elements: with UIA (default) name, control type (programmatic and
+  localized), class, automation id, tooltip and center coordinates; with
+  `uia=false` the legacy Win32 class/text list (UIA failures automatically fall
+  back to Win32 and are noted in the output)
 - Screenshot info: captured screen region, native and rendered image sizes, scale factor and
   screen-to-image coordinate mapping, grid step and saved file path/size (so downscaled images
   can be mapped back to screen coordinates honestly)

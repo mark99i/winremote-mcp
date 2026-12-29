@@ -1,9 +1,10 @@
 """Minimal Windows UI Automation client built directly on comtypes + UIAutomationCore.
 
-Only what ``HitTest`` needs is implemented: hit-testing the element at a screen
-point (``ElementFromPoint``) and walking a short ancestor chain with the
-Control View walker. No third-party UIA wrapper is used; ``comtypes`` generates
-the bindings from ``UIAutomationCore.dll`` on first use.
+Only what ``HitTest`` and ``Snapshot`` need is implemented: hit-testing the
+element at a screen point (``ElementFromPoint``) with a short ancestor chain,
+and a breadth-first scan of interactive elements under a window. No third-party
+UIA wrapper is used; ``comtypes`` generates the bindings from
+``UIAutomationCore.dll`` on first use.
 """
 
 from __future__ import annotations
@@ -19,6 +20,51 @@ _UIA: object | None = None
 _CONTROL_TYPES: dict[int, str] = {}
 _LAST_ERROR: str | None = None
 _MAX_ANCESTORS = 8
+_MAX_DEPTH = 6
+_MAX_SCAN = 200
+
+# Control types that are actionable on their own (listed even with an empty name).
+_INTERACTIVE_TYPES = {
+    "Button",
+    "CheckBox",
+    "ComboBox",
+    "DataItem",
+    "Document",
+    "Edit",
+    "Hyperlink",
+    "ListItem",
+    "MenuItem",
+    "RadioButton",
+    "Slider",
+    "Spinner",
+    "SplitButton",
+    "TabItem",
+    "TreeItem",
+}
+# Layout/decoration containers: only listed when they carry a name.
+_CONTAINER_TYPES = {
+    "DataGrid",
+    "Group",
+    "Header",
+    "HeaderItem",
+    "Image",
+    "List",
+    "Menu",
+    "MenuBar",
+    "Pane",
+    "ProgressBar",
+    "ScrollBar",
+    "Separator",
+    "StatusBar",
+    "Tab",
+    "Table",
+    "Text",
+    "Thumb",
+    "TitleBar",
+    "ToolBar",
+    "Tree",
+    "Window",
+}
 
 
 def _load() -> tuple[object | None, object | None, dict[int, str]]:
@@ -171,8 +217,8 @@ def _probe(x: int, y: int, comtypes_mod: object, uia_mod: object, control_types:
     return info
 
 
-def _hit_test(x: int, y: int) -> dict | None:
-    """Element info at screen point (x, y) using UIA; runs on the worker thread."""
+def _run_in_com(fn):
+    """Run *fn(comtypes, UIA, control_types)* with COM initialized for this thread."""
     comtypes_mod, uia_mod, control_types = _load()
     if comtypes_mod is None or uia_mod is None:
         raise RuntimeError(_LOAD_ERROR or "comtypes/UIAutomationCore unavailable")
@@ -184,10 +230,10 @@ def _hit_test(x: int, y: int) -> dict | None:
         # Thread already has a COM apartment (e.g. STA) — reuse it.
         pass
     try:
-        return _probe(x, y, comtypes_mod, uia_mod, control_types)
+        return fn(comtypes_mod, uia_mod, control_types)
     finally:
         if co_initialized:
-            # Release the COM objects (and any reference cycles) _probe created
+            # Release the COM objects (and any reference cycles) fn created
             # before uninitializing: releasing them after CoUninitialize unloaded
             # uiautomationcore.dll crashes the process with 0xC0000005.
             gc.collect()
@@ -195,6 +241,95 @@ def _hit_test(x: int, y: int) -> dict | None:
                 comtypes_mod.CoUninitialize()
             except Exception:
                 pass
+
+
+def _hit_test(x: int, y: int) -> dict | None:
+    """Element info at screen point (x, y) using UIA; runs on the worker thread."""
+    return _run_in_com(lambda c, u, ct: _probe(x, y, c, u, ct))
+
+
+def _probe_elements(
+    handle: int, limit: int, comtypes_mod: object, uia_mod: object, control_types: dict[int, str]
+) -> list[dict]:
+    """Breadth-first scan of interactive elements under a window handle."""
+    automation = comtypes_mod.client.CreateObject(uia_mod.CUIAutomation, interface=uia_mod.IUIAutomation)
+    root = automation.ElementFromHandle(int(handle))
+    if _is_null(root):
+        return []
+    walker = automation.ControlViewWalker
+    queue: list[tuple[object, int]] = [(root, 0)]
+    items: list[dict] = []
+    scanned = 0
+    while queue and len(items) < limit and scanned < _MAX_SCAN:
+        element, depth = queue.pop(0)
+        if depth >= _MAX_DEPTH:
+            continue
+        try:
+            child = walker.GetFirstChildElement(element)
+        except Exception:
+            continue
+        while not _is_null(child) and len(items) < limit and scanned < _MAX_SCAN:
+            scanned += 1
+            try:
+                info = _describe_element(child, control_types)
+            except Exception:
+                info = None
+            if info is not None:
+                rect = info["rect"]
+                name = info["name"].strip()
+                ctype = info["control_type"]
+                if (
+                    not info["offscreen"]
+                    and rect
+                    and rect["width"] > 0
+                    and rect["height"] > 0
+                    and (ctype in _INTERACTIVE_TYPES or (name and ctype not in _CONTAINER_TYPES))
+                ):
+                    items.append(
+                        {
+                            "name": name,
+                            "control_type": ctype,
+                            "localized_type": info["localized_type"],
+                            "class_name": info["class_name"],
+                            "automation_id": info["automation_id"],
+                            "help_text": info["help_text"],
+                            "rect": rect,
+                            "depth": depth + 1,
+                        }
+                    )
+            if depth + 1 < _MAX_DEPTH:
+                queue.append((child, depth + 1))
+            try:
+                child = walker.GetNextSiblingElement(child)
+            except Exception:
+                child = None
+    return items
+
+
+def _list_elements(handle: int, limit: int) -> list[dict]:
+    """Interactive elements under *handle* using UIA; runs on the worker thread."""
+    return _run_in_com(lambda c, u, ct: _probe_elements(handle, limit, c, u, ct))
+
+
+def _timed(fn, timeout: float, label: str) -> tuple[object, str | None]:
+    """Run fn() in a short-lived daemon thread; return (value, error)."""
+    result: dict[str, object] = {}
+
+    def _run() -> None:
+        try:
+            result["value"] = fn()
+        except Exception as exc:
+            result["error"] = exc
+
+    worker = threading.Thread(target=_run, name=f"winremote-uia-{label}", daemon=True)
+    worker.start()
+    worker.join(timeout)
+    if worker.is_alive():
+        return None, f"UIA {label} timed out after {timeout:g}s"
+    if "error" in result:
+        exc = result["error"]
+        return None, f"{type(exc).__name__}: {exc}"
+    return result.get("value"), None
 
 
 def hit_test(x: int, y: int, timeout: float = 5.0) -> dict | None:
@@ -206,26 +341,27 @@ def hit_test(x: int, y: int, timeout: float = 5.0) -> dict | None:
     """
     global _LAST_ERROR
     _LAST_ERROR = None
-    result: dict[str, object] = {}
-
-    def _run() -> None:
-        try:
-            result["info"] = _hit_test(x, y)
-        except Exception as exc:
-            result["error"] = exc
-
-    worker = threading.Thread(target=_run, name="winremote-uia-hittest", daemon=True)
-    worker.start()
-    worker.join(timeout)
-    if worker.is_alive():
-        _LAST_ERROR = f"UIA hit-test timed out after {timeout:g}s"
+    info, error = _timed(lambda: _hit_test(x, y), timeout, "hit-test")
+    if error:
+        _LAST_ERROR = error
         return None
-    if "error" in result:
-        exc = result["error"]
-        _LAST_ERROR = f"{type(exc).__name__}: {exc}"
-        return None
-    info = result.get("info")
     if info is None:
         _LAST_ERROR = "no UIA element at point"
         return None
     return info  # type: ignore[return-value]
+
+
+def list_elements(handle: int, limit: int = 50, timeout: float = 5.0) -> list[dict] | None:
+    """Return interactive UIA elements under window *handle*, or None on failure.
+
+    Breadth-first scan of the Control View tree (bounded depth/scan count) with a
+    daemon-thread timeout. Check :func:`last_error` for the reason when None is
+    returned; an empty list means the window exposes no matching elements.
+    """
+    global _LAST_ERROR
+    _LAST_ERROR = None
+    items, error = _timed(lambda: _list_elements(int(handle), int(limit)), timeout, "element scan")
+    if error:
+        _LAST_ERROR = error
+        return None
+    return items  # type: ignore[return-value]
