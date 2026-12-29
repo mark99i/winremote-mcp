@@ -44,6 +44,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
 from winremote import __version__, desktop, fileshare, network, ocr, process_mgr, recording, registry, services
+from winremote.accesslog import AccessLogMiddleware, setup_access_logging
 from winremote.config import discover_config_path, load_config
 from winremote.security import IPAllowlistMiddleware, is_loopback_bind_host, parse_ip_allowlist, validate_fetch_url
 from winremote.taskmanager import TaskStatus, normalize_task_id
@@ -3208,7 +3209,11 @@ def cli(
         oauth_validator = lambda tok: validate_oauth_token(oauth_store, tok)  # noqa: E731
 
     # ---- Middleware ----
-    middleware: list[Middleware] = [Middleware(fileshare.LastMcpMiddleware)]
+    # Outermost: informative access log; then last-MCP-request tracking.
+    middleware: list[Middleware] = [
+        Middleware(AccessLogMiddleware),
+        Middleware(fileshare.LastMcpMiddleware),
+    ]
 
     if allowlist_entries:
         allowlist_networks = parse_ip_allowlist(allowlist_entries)
@@ -3279,13 +3284,15 @@ def cli(
     if transport == "stdio":
         mcp.run(transport="stdio")
     else:
+        setup_access_logging()
         logging.getLogger("uvicorn.error").addFilter(BannerFilter())
         run_kwargs: dict[str, object] = dict(transport="streamable-http", host=host, port=port)
-        if middleware:
-            run_kwargs["middleware"] = middleware
+        run_kwargs["middleware"] = middleware
         if platform.system() == "Windows":
             os.environ.setdefault("NO_COLOR", "1")
-        uvicorn_args = {}
+        # Our AccessLogMiddleware prints the informative line (timestamp, client,
+        # tool name, status, duration); disable uvicorn's generic access log.
+        uvicorn_args: dict[str, object] = {"access_log": False}
         if reload:
             uvicorn_args["reload"] = True
         if debug:
@@ -3293,8 +3300,7 @@ def cli(
         if ssl_certfile and ssl_keyfile:
             uvicorn_args["ssl_certfile"] = ssl_certfile
             uvicorn_args["ssl_keyfile"] = ssl_keyfile
-        if uvicorn_args:
-            run_kwargs[_fastmcp_uvicorn_config_kwarg(mcp)] = uvicorn_args
+        run_kwargs[_fastmcp_uvicorn_config_kwarg(mcp)] = uvicorn_args
         mcp.run(**run_kwargs)
 
 

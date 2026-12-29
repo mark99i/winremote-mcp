@@ -114,6 +114,24 @@ and decodes output from UTF-8, the console code page, CP866, or CP1251.
   read/write UTF-8 when `utf8_defaults=true`; without it pass `-Encoding UTF8`
   explicitly.
 
+### Access logs
+
+HTTP transport emits one informative access line per request — local timestamp,
+client `ip:port`, invoked tool (or MCP method, `-` for non-MCP), HTTP method/path,
+status and duration — tab-separated so the console shows it as a table. Uvicorn's
+generic `INFO: ... "POST /mcp HTTP/1.1" 200 OK` access line is disabled:
+
+```
+2026-12-30 00:10:38	192.168.10.7:40200	tool=Shell	POST /mcp	200	0.626s
+2026-12-30 00:10:38	192.168.10.7:40724	method=tools/list	POST /mcp	200	0.006s
+2026-12-30 00:10:38	192.168.10.7:40126	-	GET /health	200	0.001s
+```
+
+The tool name is taken from the JSON-RPC `tools/call` body (replayed unchanged
+downstream); batch calls list all tools (`tool=Shell,Ping`); non-MCP requests log
+`-` in the tool column; auth failures still log the parsed tool with status 401.
+Uvicorn startup/error lines are unchanged.
+
 ## MCP Client Configuration
 
 ### Claude Desktop
