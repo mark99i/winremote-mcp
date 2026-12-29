@@ -65,6 +65,7 @@ TOOL_CATEGORIES: dict[str, ToolCategory] = {
     "FileSearch": ToolCategory.FILE,
     "FileDownload": ToolCategory.FILE,
     "FileUpload": ToolCategory.FILE,
+    "FileTransfer": ToolCategory.FILE,
     # System queries — concurrent
     "GetSystemInfo": ToolCategory.QUERY,
     "GetClipboard": ToolCategory.QUERY,

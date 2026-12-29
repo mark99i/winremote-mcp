@@ -16,6 +16,12 @@ _PUBLIC_PATHS = frozenset(
         "/oauth/token",
     }
 )
+# One-time FileTransfer URLs are authenticated by their unguessable id only.
+_PUBLIC_PREFIXES = ("/mcp/file-dl/", "/mcp/file-upl/")
+
+
+def _is_public(path: str) -> bool:
+    return path in _PUBLIC_PATHS or path.startswith(_PUBLIC_PREFIXES)
 
 
 class AuthKeyMiddleware(BaseHTTPMiddleware):
@@ -35,7 +41,7 @@ class AuthKeyMiddleware(BaseHTTPMiddleware):
         self.oauth_validator = oauth_validator
 
     async def dispatch(self, request: Request, call_next):
-        if request.url.path in _PUBLIC_PATHS:
+        if _is_public(request.url.path):
             return await call_next(request)
 
         auth_header = request.headers.get("Authorization", "")
@@ -61,7 +67,7 @@ class OAuthOnlyMiddleware(BaseHTTPMiddleware):
         self.oauth_validator = oauth_validator
 
     async def dispatch(self, request: Request, call_next):
-        if request.url.path in _PUBLIC_PATHS:
+        if _is_public(request.url.path):
             return await call_next(request)
 
         auth_header = request.headers.get("Authorization", "")

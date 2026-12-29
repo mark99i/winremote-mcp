@@ -162,6 +162,28 @@ Upload file from base64 data.
 - `data` (str): Base64 encoded file content
 - `overwrite` (bool): Overwrite existing file, default false
 
+### FileTransfer
+Get a one-time HTTP URL to download a Windows file or upload a file to Windows
+via `curl` (no file content in the MCP response).
+
+**Parameters:**
+- `mode` (str): `"download"` (GET the URL to download the Windows file) or `"upload"` (PUT/POST the raw body to the URL to write the Windows file)
+- `path` (str): File path on Windows; for upload the existing file is overwritten and parent directories are created (must be a file path, not a directory)
+- `sha256` (bool, optional): Include SHA-256 checksum. Default: false for download (hashing a large file before returning the URL can be slow), true for upload (hashed while receiving; returned in the HTTP response). Pass `sha256=false`/`true` to override.
+
+**Notes:**
+- The tool returns the full URL (`http://<ip>:<port>/mcp/file-dl/<id>` or
+  `/mcp/file-upl/<id>`) with the interface IP that served the latest `/mcp`
+  request, plus TTL, size / free space and a `curl` example.
+- Ids are random (`uuid4().hex`), single-use, expire after 6 hours or on MCP
+  restart, and live in memory only (used/expired ids are removed).
+- File URLs require no Bearer auth (the id is the capability); the IP allowlist
+  still applies. Requires streamable-http transport (not stdio).
+- `download`: `curl -fL -o "<file>" "<url>"`; `upload`:
+  `curl -fT "<local>" "<url>"` (or `--data-binary @<local>`). A successful
+  upload returns JSON `{status, path, bytes, sha256?, free, free_human}`.
+- `FileDownload`/`FileUpload` remain available as legacy inline-base64 tools.
+
 ## System Administration
 
 ### Shell
