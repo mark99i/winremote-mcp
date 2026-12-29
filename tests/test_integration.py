@@ -64,6 +64,7 @@ class TestMCPToolRegistration:
             "FileSearch",
             "FileDownload",
             "FileUpload",
+            "FileTransfer",
             "RegRead",
             "RegWrite",
             "ServiceList",

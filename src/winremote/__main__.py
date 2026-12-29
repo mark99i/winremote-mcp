@@ -37,7 +37,7 @@ from starlette.middleware import Middleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 
-from winremote import __version__, desktop, network, ocr, process_mgr, recording, registry, services
+from winremote import __version__, desktop, fileshare, network, ocr, process_mgr, recording, registry, services
 from winremote.config import discover_config_path, load_config
 from winremote.security import IPAllowlistMiddleware, is_loopback_bind_host, parse_ip_allowlist, validate_fetch_url
 from winremote.taskmanager import manager as task_manager
@@ -106,6 +106,16 @@ mcp = FastMCP(
 @mcp.custom_route("/health", methods=["GET"])
 async def health_check(request):
     return JSONResponse({"status": "ok", "version": __version__})
+
+
+@mcp.custom_route("/mcp/file-dl/{id}", methods=["GET"])
+async def file_dl(request):
+    return await fileshare.download_file(request)
+
+
+@mcp.custom_route("/mcp/file-upl/{id}", methods=["PUT", "POST"])
+async def file_upl(request):
+    return await fileshare.upload_file(request)
 
 
 # ---------------------------------------------------------------------------
@@ -1574,6 +1584,83 @@ def FileUpload(path: str, data_base64: str) -> str:
         raise ToolError(f"FileUpload error: {e}") from e
 
 
+@mcp.tool(
+    annotations=ToolAnnotations(
+        title="FileTransfer",
+        destructiveHint=True,
+        openWorldHint=True,
+    )
+)
+def FileTransfer(mode: str, path: str, sha256: bool | str | None = None) -> str:
+    """Get a one-time HTTP URL to download a Windows file or upload a file to Windows.
+
+    The URL is protected by an unguessable id only (no Bearer auth; the IP
+    allowlist still applies). Ids expire after 6 hours or when the MCP server
+    restarts; a successful transfer consumes the id (single-use). Requires HTTP
+    transport (streamable-http), not stdio.
+
+    Args:
+        mode: 'download' (Windows file -> GET the URL) or 'upload' (PUT/POST raw
+            body to the URL -> Windows file).
+        path: File path on Windows. For upload, the file is overwritten if it
+            exists and parent directories are created; it must be a file path,
+            not a directory.
+        sha256: Include a SHA-256 checksum (optional). Default: false for
+            download, true for upload. For download the source file is read and
+            hashed before the URL is returned, which can take a while on very
+            large files — pass sha256=false to skip. For upload the hash is
+            computed while receiving the body and returned in the HTTP response.
+    """
+    try:
+        if not fileshare.is_http_transport():
+            raise ToolError(
+                "FileTransfer requires HTTP transport (streamable-http); "
+                "in stdio mode use FileDownload/FileUpload (inline base64)"
+            )
+        if not path:
+            raise ToolError("FileTransfer error: path is required")
+        mode = str(mode).lower()
+        if mode not in ("download", "upload"):
+            raise ToolError(f"FileTransfer error: mode must be 'download' or 'upload', got {mode!r}")
+        want_sha = (mode == "upload") if sha256 is None else _tobool(sha256)
+        if mode == "download":
+            info = fileshare.create_download(path, sha256=want_sha)
+            lines = [
+                f"FileTransfer (download): {info['url']}",
+                f"source: {info['path']} ({info['size']} bytes)",
+            ]
+            if info["sha256"]:
+                lines.append(f"sha256: {info['sha256']}")
+            lines += [
+                f"single-use: one GET; expires: {_format_expiry(info['expires'])} (6h) or MCP restart",
+                f'curl -fL -o "{info["filename"]}" "{info["url"]}"',
+            ]
+            return "\n".join(lines)
+        info = fileshare.create_upload(path, sha256=want_sha)
+        lines = [
+            f"FileTransfer (upload): {info['url']}",
+            f"free space: {fileshare.human_bytes(info['free'])} in {info['directory']} (max upload size)",
+            f"destination: {info['path']} (overwrite; parent dirs created)",
+            "sha256: "
+            + (
+                "computed while receiving; returned in the PUT/POST response"
+                if info["sha256"]
+                else "disabled (sha256=false)"
+            ),
+            f"single-use: one successful PUT/POST; expires: {_format_expiry(info['expires'])} (6h) or MCP restart",
+            f'curl -fT "local.bin" "{info["url"]}"',
+        ]
+        return "\n".join(lines)
+    except ToolError:
+        raise
+    except Exception as e:
+        raise ToolError(f"FileTransfer error: {e}") from e
+
+
+def _format_expiry(ts: float) -> str:
+    return datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M")
+
+
 # ============================== REGISTRY ===================================
 
 
@@ -2337,7 +2424,7 @@ def cli(
         oauth_validator = lambda tok: validate_oauth_token(oauth_store, tok)  # noqa: E731
 
     # ---- Middleware ----
-    middleware: list[Middleware] = []
+    middleware: list[Middleware] = [Middleware(fileshare.LastMcpMiddleware)]
 
     if allowlist_entries:
         allowlist_networks = parse_ip_allowlist(allowlist_entries)
@@ -2396,6 +2483,12 @@ def cli(
                 print("\n" + "\n".join(lines) + "\n", flush=True)
             return True
 
+    fileshare.configure(
+        host=host,
+        port=port,
+        scheme="https" if (ssl_certfile and ssl_keyfile) else "http",
+        transport=transport,
+    )
     if transport == "stdio":
         mcp.run(transport="stdio")
     else:

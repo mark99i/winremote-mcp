@@ -46,6 +46,7 @@ TOOL_TIERS = {
         "FileWrite",
         "FileDownload",
         "FileUpload",
+        "FileTransfer",
         "KillProcess",
         "RegWrite",
         "ServiceStart",

@@ -554,6 +554,7 @@ See [SECURITY.md](SECURITY.md) for the full security guide.
 | FileSearch | Search files by pattern |
 | FileDownload | Download file as base64 (binary) |
 | FileUpload | Upload file from base64 (binary) |
+| FileTransfer | One-time HTTP URL to download/upload a file via curl (no context payload) |
 | **Registry & Services** | |
 | RegRead | Read Windows Registry value |
 | RegWrite | Write Windows Registry value |
