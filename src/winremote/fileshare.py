@@ -19,6 +19,7 @@ import uuid
 from pathlib import Path
 
 from starlette.concurrency import run_in_threadpool
+from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse
 
 _TTL_SECONDS = 6 * 3600
@@ -300,3 +301,41 @@ async def upload_file(request):
     if hasher is not None:
         result["sha256"] = hasher.hexdigest()
     return JSONResponse(result)
+
+
+class FileRoutesMiddleware:
+    """Serve /mcp/file-dl/{id} and /mcp/file-upl/{id} before the MCP app.
+
+    FastMCP 2.x mounts the MCP app at /mcp, which would swallow these subpaths
+    if they were only registered as custom routes; handling them in middleware
+    works for both FastMCP 2.x and 3.x/4.x. It sits innermost (after the
+    IP-allowlist and auth middleware), so those still apply.
+    """
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") != "http":
+            await self.app(scope, receive, send)
+            return
+        path = scope.get("path", "")
+        method = scope.get("method", "GET").upper()
+        for prefix, kind in (("/mcp/file-dl/", "dl"), ("/mcp/file-upl/", "upl")):
+            if not path.startswith(prefix):
+                continue
+            ident = path[len(prefix) :].strip("/")
+            if not ident or "/" in ident:
+                response = JSONResponse({"error": "not found"}, status_code=404)
+            else:
+                scope.setdefault("path_params", {})["id"] = ident
+                request = Request(scope, receive)
+                if kind == "dl" and method in ("GET", "HEAD"):
+                    response = await download_file(request)
+                elif kind == "upl" and method in ("PUT", "POST"):
+                    response = await upload_file(request)
+                else:
+                    response = JSONResponse({"error": "method not allowed"}, status_code=405)
+            await response(scope, receive, send)
+            return
+        await self.app(scope, receive, send)

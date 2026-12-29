@@ -52,12 +52,11 @@ def _make_app(auth_key: str | None = None, allowlist: list[str] | None = None):
         middleware.append(Middleware(IPAllowlistMiddleware, allowlist=parse_ip_allowlist(allowlist)))
     if auth_key:
         middleware.append(Middleware(AuthKeyMiddleware, auth_key=auth_key))
+    middleware.append(Middleware(fs.FileRoutesMiddleware))
     return Starlette(
         routes=[
             Route("/mcp", endpoint=_mcp_ok, methods=["POST"]),
             Route("/health", endpoint=_health_ok, methods=["GET"]),
-            Route("/mcp/file-dl/{id}", endpoint=fs.download_file, methods=["GET"]),
-            Route("/mcp/file-upl/{id}", endpoint=fs.upload_file, methods=["PUT", "POST"]),
         ],
         middleware=middleware,
     )
@@ -199,8 +198,7 @@ class TestFileTransferTool:
         assert tool.parameters["required"] == ["mode", "path"]
         assert "FileTransfer" in TOOL_TIERS["tier3"]
         assert TOOL_CATEGORIES["FileTransfer"] is ToolCategory.FILE
-        paths = [getattr(r, "path", None) for r in main.mcp.http_app(transport="streamable-http").routes]
-        assert "/mcp/file-dl/{id}" in paths and "/mcp/file-upl/{id}" in paths
+        assert hasattr(fs, "FileRoutesMiddleware")
 
 
 # ---------------------------------------------------------------------------
@@ -271,6 +269,11 @@ class TestDownloadRoute:
         assert client.post("/mcp").status_code == 200
         assert fs._LAST_MCP["client_ip"] == "192.168.10.7"
         assert client.get(f"/mcp/file-dl/{entry['id']}").status_code == 200
+
+    def test_bad_or_nested_path_returns_404(self):
+        client = TestClient(_make_app())
+        assert client.get("/mcp/file-dl/").status_code == 404
+        assert client.get("/mcp/file-dl/" + "0" * 32 + "/extra").status_code == 404
 
 
 class TestUploadRoute:

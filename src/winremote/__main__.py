@@ -106,16 +106,6 @@ async def health_check(request):
     return JSONResponse({"status": "ok", "version": __version__})
 
 
-@mcp.custom_route("/mcp/file-dl/{id}", methods=["GET"])
-async def file_dl(request):
-    return await fileshare.download_file(request)
-
-
-@mcp.custom_route("/mcp/file-upl/{id}", methods=["PUT", "POST"])
-async def file_upl(request):
-    return await fileshare.upload_file(request)
-
-
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -1988,6 +1978,9 @@ def cli(
         from winremote.auth import OAuthOnlyMiddleware
 
         middleware.append(Middleware(OAuthOnlyMiddleware, oauth_validator=oauth_validator))
+
+    # Innermost: serve one-time FileTransfer URLs before the MCP app routes.
+    middleware.append(Middleware(fileshare.FileRoutesMiddleware))
 
     import logging
 
