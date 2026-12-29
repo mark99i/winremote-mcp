@@ -163,25 +163,29 @@ Upload file from base64 data.
 - `overwrite` (bool): Overwrite existing file, default false
 
 ### FileTransfer
-Get a one-time HTTP URL to download a Windows file or upload a file to Windows
-via `curl` (no file content in the MCP response).
+Get an HTTP URL to download a Windows file or upload a file to Windows via
+`curl` (no file content in the MCP response).
 
 **Parameters:**
-- `mode` (str): `"download"` (GET the URL to download the Windows file) or `"upload"` (PUT/POST the raw body to the URL to write the Windows file)
-- `path` (str): File path on Windows; for upload the existing file is overwritten and parent directories are created (must be a file path, not a directory)
-- `sha256` (bool, optional): Include SHA-256 checksum. Default: false for download (hashing a large file before returning the URL can be slow), true for upload (hashed while receiving; returned in the HTTP response). Pass `sha256=false`/`true` to override.
+- `mode` (str): `"download"` (GET/HEAD/Range the URL to download the Windows file) or `"upload"` (PUT or POST the raw body to the URL to write the Windows file)
+- `path` (str): **Absolute** Windows file path (`%TEMP%` and `~` are expanded); for upload the existing file is overwritten and parent directories are created (must be a file path, not a directory)
+- `sha256` (bool | str, optional): SHA-256 handling. Default: `false` for download (hashing a large file before returning the URL can be slow), `true` for upload (hashed while receiving; returned in the HTTP response). `true`/`false` includes or skips the computed checksum; a 64-char hex string is treated as the **expected SHA-256**: download fails before issuing the URL on mismatch; upload verifies while receiving and returns HTTP `422` on mismatch (the id stays valid for a retry and the destination is left untouched).
 
 **Notes:**
 - The tool returns the full URL (`http://<ip>:<port>/mcp/file-dl/<id>` or
   `/mcp/file-upl/<id>`) with the interface IP that served the latest `/mcp`
   request, plus TTL, size / free space and a `curl` example.
-- Ids are random (`uuid4().hex`), single-use, expire after 6 hours or on MCP
-  restart, and live in memory only (used/expired ids are removed).
+- Ids are random (`uuid4().hex`), live in memory only, and expire after 6 hours
+  or on MCP restart. **Download** URLs are reusable until expiry: `HEAD`,
+  `Range`/resume (`curl -C -`) and repeated `GET`s work. **Upload** URLs are
+  single-use: the id is consumed after a successful write (`404` afterwards);
+  retries are allowed after failures and after an expected-hash mismatch.
 - File URLs require no Bearer auth (the id is the capability); the IP allowlist
   still applies. Requires streamable-http transport (not stdio).
-- `download`: `curl -fL -o "<file>" "<url>"`; `upload`:
-  `curl -fT "<local>" "<url>"` (or `--data-binary @<local>`). A successful
-  upload returns JSON `{status, path, bytes, sha256?, free, free_human}`.
+- `download`: `curl -fsSL -o "<file>" "<url>"` (add `-C -` to resume);
+  `upload`: `curl -fsS -T "<local>" "<url>"` (PUT) or
+  `curl -fsS --data-binary @<local> "<url>"` (POST). A successful upload
+  returns JSON `{status, path, bytes, sha256?, free, free_human}`.
 - `FileDownload`/`FileUpload` remain available as legacy inline-base64 tools.
 
 ## System Administration

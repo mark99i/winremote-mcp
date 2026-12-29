@@ -1,9 +1,10 @@
-"""One-time HTTP file transfer URLs for the FileTransfer tool.
+"""HTTP file transfer URLs for the FileTransfer tool.
 
-Ids live in memory only (6 hours or until the server restarts) and a successful
-use removes the entry, so used tokens do not pile up. File URLs are protected
-by the unguessable uuid4 hex id only (no Bearer auth); the IP allowlist, when
-configured, still applies.
+Ids live in memory only (6 hours or until the server restarts). Download URLs
+stay valid until expiry (HEAD, Range/resume and repeated GETs work); upload URLs
+are single-use and are consumed after a successful write. File URLs are
+protected by the unguessable uuid4 hex id only (no Bearer auth); the IP
+allowlist, when configured, still applies.
 """
 
 from __future__ import annotations
@@ -28,6 +29,9 @@ _LOCK = threading.Lock()
 _ITEMS: dict[str, dict] = {}
 _LAST_MCP: dict | None = None
 _RUNTIME: dict = {"host": "", "port": 8090, "scheme": "http", "transport": "streamable-http"}
+_TRUE_VALUES = {"true", "1", "yes", "on"}
+_FALSE_VALUES = {"false", "0", "no", "off"}
+_HEX = set("0123456789abcdef")
 
 
 def configure(host: str, port: int, scheme: str = "http", transport: str = "streamable-http") -> None:
@@ -46,6 +50,36 @@ def human_bytes(n: int) -> str:
             return f"{int(size)} B" if unit == "B" else f"{size:.2f} {unit}"
         size /= 1024
     return f"{n} B"
+
+
+def parse_sha256(value: object, mode: str) -> tuple[bool, str | None]:
+    """Parse the FileTransfer sha256 option.
+
+    Returns (compute_hash, expected_hex): None/'' uses the mode default (off for
+    download, on for upload); booleans and true/false-like strings toggle
+    hashing; a 64-char hex string is the expected SHA-256 digest.
+    """
+    if value is None or value == "":
+        return mode == "upload", None
+    if isinstance(value, bool):
+        return value, None
+    text = str(value).strip().lower()
+    if text in _TRUE_VALUES:
+        return True, None
+    if text in _FALSE_VALUES:
+        return False, None
+    if len(text) == 64 and all(ch in _HEX for ch in text):
+        return True, text
+    raise ValueError(f"sha256 must be true/false or a 64-char hex SHA-256 digest, got {value!r}")
+
+
+def normalize_path(path: str) -> Path:
+    """Expand env vars/~ and require an absolute path; return the full path."""
+    expanded = os.path.expandvars(os.path.expanduser(str(path)))
+    p = Path(expanded)
+    if not p.is_absolute():
+        raise ValueError(f"path must be an absolute Windows path (e.g. C:\\Users\\...\\file.bin), got {path!r}")
+    return Path(os.path.abspath(p))
 
 
 def _prune(now: float | None = None) -> None:
@@ -139,14 +173,17 @@ def _sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def create_download(path: str, sha256: bool = False) -> dict:
-    """Register a one-time download URL for an existing file."""
-    p = Path(path)
+def create_download(path: str, sha256: bool = False, expected_sha256: str | None = None) -> dict:
+    """Register a reusable download URL for an existing file."""
+    p = normalize_path(path)
     if not p.exists():
-        raise FileNotFoundError(f"file not found: {path}")
+        raise FileNotFoundError(f"file not found: {p}")
     if p.is_dir():
-        raise IsADirectoryError(f"download path must be a file path, got directory: {path}")
+        raise IsADirectoryError(f"download path must be a file path, got directory: {p}")
+    size = p.stat().st_size
     digest = _sha256_file(p) if sha256 else ""
+    if expected_sha256 is not None and digest != expected_sha256:
+        raise ValueError(f"sha256 mismatch: expected {expected_sha256}, got {digest}")
     _prune()
     ident = uuid.uuid4().hex
     expires = time.time() + _TTL_SECONDS
@@ -155,7 +192,7 @@ def create_download(path: str, sha256: bool = False) -> dict:
             "kind": "dl",
             "path": str(p),
             "filename": p.name,
-            "size": p.stat().st_size,
+            "size": size,
             "expires": expires,
         }
     return {
@@ -163,17 +200,19 @@ def create_download(path: str, sha256: bool = False) -> dict:
         "url": f"{url_base()}/mcp/file-dl/{ident}",
         "path": str(p),
         "filename": p.name,
-        "size": p.stat().st_size,
+        "size": size,
         "sha256": digest,
+        "expected_sha256": expected_sha256,
         "expires": expires,
     }
 
 
-def create_upload(path: str, sha256: bool = True) -> dict:
+def create_upload(path: str, sha256: bool = True, expected_sha256: str | None = None) -> dict:
     """Register a one-time upload URL for a destination file path."""
-    p = Path(path)
+    p = normalize_path(path)
     if p.exists() and p.is_dir():
-        raise IsADirectoryError(f"upload path must be a file path, got directory: {path}")
+        raise IsADirectoryError(f"upload path must be a file path, got directory: {p}")
+    compute = bool(sha256) or expected_sha256 is not None
     free = _free_space(p.parent)
     _prune()
     ident = uuid.uuid4().hex
@@ -183,7 +222,8 @@ def create_upload(path: str, sha256: bool = True) -> dict:
             "kind": "upl",
             "path": str(p),
             "filename": p.name,
-            "sha256": bool(sha256),
+            "sha256": compute,
+            "expected_sha256": expected_sha256,
             "expires": expires,
         }
     return {
@@ -192,7 +232,8 @@ def create_upload(path: str, sha256: bool = True) -> dict:
         "path": str(p),
         "directory": str(p.parent),
         "free": free,
-        "sha256": bool(sha256),
+        "sha256": compute,
+        "expected_sha256": expected_sha256,
         "expires": expires,
     }
 
@@ -210,28 +251,12 @@ def _peek(ident: str, kind: str) -> dict | None:
         return entry if entry["kind"] == kind else None
 
 
-def _take(ident: str, kind: str) -> dict | None:
-    """Consume (single-use) and return a fresh registry entry of *kind*."""
-    now = time.time()
-    with _LOCK:
-        entry = _ITEMS.get(ident)
-        if entry is None:
-            return None
-        if entry["expires"] <= now:
-            _ITEMS.pop(ident, None)
-            return None
-        if entry["kind"] != kind:
-            return None
-        _ITEMS.pop(ident, None)
-        return entry
-
-
 async def download_file(request):
-    """GET /mcp/file-dl/{id}: stream the file once."""
-    entry = _take(request.path_params.get("id", ""), "dl")
+    """GET/HEAD /mcp/file-dl/{id}: stream the file (reusable until expiry)."""
+    _prune()
+    entry = _peek(request.path_params.get("id", ""), "dl")
     if entry is None:
-        _prune()
-        return JSONResponse({"error": "unknown, used, or expired id"}, status_code=404)
+        return JSONResponse({"error": "unknown or expired id"}, status_code=404)
     path = Path(entry["path"])
     if not path.is_file():
         return JSONResponse({"error": f"source file not found: {path}"}, status_code=404)
@@ -240,10 +265,10 @@ async def download_file(request):
 
 async def upload_file(request):
     """PUT/POST /mcp/file-upl/{id}: stream raw body to the destination file once."""
+    _prune()
     ident = request.path_params.get("id", "")
     entry = _peek(ident, "upl")
     if entry is None:
-        _prune()
         return JSONResponse({"error": "unknown, used, or expired id"}, status_code=404)
     dest = Path(entry["path"])
     if dest.exists() and dest.is_dir():
@@ -276,6 +301,13 @@ async def upload_file(request):
                     hasher.update(chunk)
                 total += len(chunk)
                 await run_in_threadpool(f.write, chunk)
+        expected = entry.get("expected_sha256")
+        if expected and hasher is not None and hasher.hexdigest() != expected:
+            part.unlink(missing_ok=True)
+            return JSONResponse(
+                {"error": "sha256 mismatch", "expected": expected, "actual": hasher.hexdigest(), "bytes": total},
+                status_code=422,
+            )
         os.replace(part, dest)
     except OSError as exc:
         part.unlink(missing_ok=True)
