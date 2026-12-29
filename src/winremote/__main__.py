@@ -1582,24 +1582,30 @@ def FileUpload(path: str, data_base64: str) -> str:
     )
 )
 def FileTransfer(mode: str, path: str, sha256: bool | str | None = None) -> str:
-    """Get a one-time HTTP URL to download a Windows file or upload a file to Windows.
+    """Get an HTTP URL to download a Windows file or upload a file to Windows.
 
     The URL is protected by an unguessable id only (no Bearer auth; the IP
     allowlist still applies). Ids expire after 6 hours or when the MCP server
-    restarts; a successful transfer consumes the id (single-use). Requires HTTP
+    restarts. Download URLs are reusable until expiry (HEAD, Range/resume and
+    repeated GETs work); upload URLs are single-use — the id is consumed after a
+    successful write, retries are allowed after failures. Requires HTTP
     transport (streamable-http), not stdio.
 
     Args:
-        mode: 'download' (Windows file -> GET the URL) or 'upload' (PUT/POST raw
-            body to the URL -> Windows file).
-        path: File path on Windows. For upload, the file is overwritten if it
-            exists and parent directories are created; it must be a file path,
-            not a directory.
-        sha256: Include a SHA-256 checksum (optional). Default: false for
-            download, true for upload. For download the source file is read and
-            hashed before the URL is returned, which can take a while on very
-            large files — pass sha256=false to skip. For upload the hash is
-            computed while receiving the body and returned in the HTTP response.
+        mode: 'download' (Windows file -> GET/HEAD/Range the URL) or 'upload'
+            (PUT or POST the raw body to the URL -> Windows file).
+        path: Absolute Windows file path (%TEMP% and ~ are expanded). For
+            upload, the file is overwritten if it exists and parent directories
+            are created; it must be a file path, not a directory.
+        sha256: SHA-256 handling (optional). Default: false for download, true
+            for upload. Boolean (or 'true'/'false') includes the computed
+            checksum; for download the source file is read and hashed before the
+            URL is returned, which can take a while on very large files. A
+            64-char hex string is treated as the expected SHA-256: download
+            fails before issuing the URL on mismatch; upload verifies while
+            receiving and returns HTTP 422 on mismatch (the id stays valid for a
+            retry and the destination is left untouched). Upload hashes are
+            returned in the PUT/POST response.
     """
     try:
         if not fileshare.is_http_transport():
@@ -1612,33 +1618,39 @@ def FileTransfer(mode: str, path: str, sha256: bool | str | None = None) -> str:
         mode = str(mode).lower()
         if mode not in ("download", "upload"):
             raise ToolError(f"FileTransfer error: mode must be 'download' or 'upload', got {mode!r}")
-        want_sha = (mode == "upload") if sha256 is None else _tobool(sha256)
+        want_sha, expected = fileshare.parse_sha256(sha256, mode)
         if mode == "download":
-            info = fileshare.create_download(path, sha256=want_sha)
+            info = fileshare.create_download(path, sha256=want_sha, expected_sha256=expected)
             lines = [
                 f"FileTransfer (download): {info['url']}",
                 f"source: {info['path']} ({info['size']} bytes)",
             ]
             if info["sha256"]:
-                lines.append(f"sha256: {info['sha256']}")
+                lines.append(f"sha256: {info['sha256']}" + (" (verified against expected)" if expected else ""))
+            else:
+                lines.append("sha256: disabled (pass sha256=true or a 64-hex expected hash)")
             lines += [
-                f"single-use: one GET; expires: {_format_expiry(info['expires'])} (6h) or MCP restart",
-                f'curl -fL -o "{info["filename"]}" "{info["url"]}"',
+                f"valid until: {_format_expiry(info['expires'])} (6h) or MCP restart; "
+                "reusable: HEAD, Range (resume), multiple GETs allowed",
+                f'curl -fsSL -o "{info["filename"]}" "{info["url"]}"    # resume: add -C -',
             ]
             return "\n".join(lines)
-        info = fileshare.create_upload(path, sha256=want_sha)
+        info = fileshare.create_upload(path, sha256=want_sha, expected_sha256=expected)
+        if expected:
+            sha_line = f"sha256: expected {expected}; verified while receiving; result in the PUT/POST response"
+        elif info["sha256"]:
+            sha_line = "sha256: computed while receiving; returned in the PUT/POST response"
+        else:
+            sha_line = "sha256: disabled (sha256=false)"
         lines = [
             f"FileTransfer (upload): {info['url']}",
             f"free space: {fileshare.human_bytes(info['free'])} in {info['directory']} (max upload size)",
             f"destination: {info['path']} (overwrite; parent dirs created)",
-            "sha256: "
-            + (
-                "computed while receiving; returned in the PUT/POST response"
-                if info["sha256"]
-                else "disabled (sha256=false)"
-            ),
-            f"single-use: one successful PUT/POST; expires: {_format_expiry(info['expires'])} (6h) or MCP restart",
-            f'curl -fT "local.bin" "{info["url"]}"',
+            sha_line,
+            "single-use: one successful PUT/POST (retry allowed after failure); "
+            f"expires: {_format_expiry(info['expires'])} (6h) or MCP restart",
+            f'curl -fsS -T "local.bin" "{info["url"]}"    # PUT',
+            f'curl -fsS --data-binary @local.bin "{info["url"]}"    # POST',
         ]
         return "\n".join(lines)
     except ToolError:

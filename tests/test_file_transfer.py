@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import errno
 import hashlib
+import os
 import time
 
 import pytest
@@ -130,9 +131,10 @@ class TestFileTransferTool:
         out = main.FileTransfer(mode="download", path=str(f))
         assert "FileTransfer (download): http://192.168.15.33:8090/mcp/file-dl/" in out
         assert f"source: {f} (30 bytes)" in out
-        assert "sha256:" not in out
-        assert "single-use: one GET" in out and "(6h) or MCP restart" in out
-        assert 'curl -fL -o "big file.bin"' in out
+        assert "sha256: disabled (pass sha256=true or a 64-hex expected hash)" in out
+        assert "valid until:" in out and "reusable: HEAD, Range (resume), multiple GETs allowed" in out
+        assert "single-use" not in out
+        assert 'curl -fsSL -o "big file.bin"' in out and "resume: add -C -" in out
         ident = out.split("/mcp/file-dl/")[1].split()[0]
         entry = fs._ITEMS[ident]
         assert entry["kind"] == "dl" and entry["size"] == 30
@@ -145,8 +147,30 @@ class TestFileTransferTool:
         f.write_bytes(payload)
         digest = hashlib.sha256(payload).hexdigest()
         out = main.FileTransfer(mode="download", path=str(f), sha256="yes")
-        assert f"sha256: {digest}" in out
-        assert main.FileTransfer(mode="download", path=str(f), sha256=False).count("sha256:") == 0
+        assert f"sha256: {digest}\n" in out
+        assert "(verified against expected)" not in out
+        disabled = main.FileTransfer(mode="download", path=str(f), sha256=False)
+        assert "sha256: disabled (pass sha256=true or a 64-hex expected hash)" in disabled
+        assert main.FileTransfer(mode="download", path=str(f), sha256="no").count("sha256: disabled") == 1
+
+    def test_sha256_expected_hash_and_invalid(self, monkeypatch, tmp_path):
+        _contact(monkeypatch)
+        payload = b"expected-hash-payload"
+        digest = hashlib.sha256(payload).hexdigest()
+        f = tmp_path / "f.bin"
+        f.write_bytes(payload)
+        out = main.FileTransfer(mode="download", path=str(f), sha256=digest.upper())
+        assert f"sha256: {digest} (verified against expected)" in out
+        with pytest.raises(ToolError, match="sha256 mismatch: expected"):
+            main.FileTransfer(mode="download", path=str(f), sha256="0" * 64)
+        fs._ITEMS.clear()
+        dest = tmp_path / "up.bin"
+        out = main.FileTransfer(mode="upload", path=str(dest), sha256=digest)
+        assert f"sha256: expected {digest}; verified while receiving; result in the PUT/POST response" in out
+        ident = out.split("/mcp/file-upl/")[1].split()[0]
+        assert fs._ITEMS[ident]["expected_sha256"] == digest and fs._ITEMS[ident]["sha256"] is True
+        with pytest.raises(ToolError, match="sha256 must be true/false or a 64-char hex SHA-256 digest"):
+            main.FileTransfer(mode="download", path=str(f), sha256="not-a-hash")
 
     def test_download_errors(self, monkeypatch, tmp_path):
         _contact(monkeypatch)
@@ -154,6 +178,18 @@ class TestFileTransferTool:
             main.FileTransfer(mode="download", path=str(tmp_path / "missing.bin"))
         with pytest.raises(ToolError, match="download path must be a file path, got directory"):
             main.FileTransfer(mode="download", path=str(tmp_path))
+        with pytest.raises(ToolError, match="path must be an absolute Windows path"):
+            main.FileTransfer(mode="download", path="relative.bin")
+        # env vars are expanded and ".." is normalised; the full path is shown
+        f = tmp_path / "f.bin"
+        f.write_bytes(b"x")
+        monkeypatch.setenv("FT_TEST_DIR", str(tmp_path))
+        env_path = "%FT_TEST_DIR%\\f.bin" if os.name == "nt" else "$FT_TEST_DIR/f.bin"
+        out = main.FileTransfer(mode="download", path=env_path)
+        assert f"source: {f} (1 bytes)" in out
+        raw = str(tmp_path / "sub" / ".." / "f.bin")
+        out = main.FileTransfer(mode="download", path=raw)
+        assert f"source: {f} (1 bytes)" in out and ".." not in out.splitlines()[1]
 
     def test_upload_registration_shows_free_space(self, monkeypatch, tmp_path):
         _contact(monkeypatch)
@@ -163,7 +199,9 @@ class TestFileTransferTool:
         assert "free space:" in out and f"in {dest.parent} (max upload size)" in out
         assert f"destination: {dest} (overwrite; parent dirs created)" in out
         assert "computed while receiving; returned in the PUT/POST response" in out
-        assert "single-use: one successful PUT/POST" in out
+        assert "single-use: one successful PUT/POST (retry allowed after failure)" in out
+        assert 'curl -fsS -T "local.bin"' in out and "# PUT" in out
+        assert "curl -fsS --data-binary @local.bin" in out and "# POST" in out
         assert not dest.exists() and not dest.parent.exists()
         ident = out.split("/mcp/file-upl/")[1].split()[0]
         entry = fs._ITEMS[ident]
@@ -180,6 +218,13 @@ class TestFileTransferTool:
             main.FileTransfer(mode="upload", path="")
         with pytest.raises(ToolError, match="mode must be 'download' or 'upload'"):
             main.FileTransfer(mode="move", path=str(tmp_path / "f.bin"))
+        with pytest.raises(ToolError, match="upload path must be a file path, got directory"):
+            main.FileTransfer(mode="upload", path=str(tmp_path))
+        with pytest.raises(ToolError, match="path must be an absolute Windows path"):
+            main.FileTransfer(mode="upload", path="relative.bin")
+        raw = str(tmp_path / "sub2" / ".." / "norm.bin")
+        out = main.FileTransfer(mode="upload", path=raw)
+        assert f"destination: {tmp_path / 'norm.bin'} (overwrite; parent dirs created)" in out
 
     def test_stdio_returns_clear_error(self, monkeypatch, tmp_path):
         _contact(monkeypatch)
@@ -207,22 +252,35 @@ class TestFileTransferTool:
 
 
 class TestDownloadRoute:
-    def test_download_single_use(self, monkeypatch, tmp_path):
+    def test_download_reusable_head_range_and_get(self, monkeypatch, tmp_path):
         _contact(monkeypatch)
         f = tmp_path / "файл.bin"
         payload = bytes(range(256)) * 4
         f.write_bytes(payload)
         entry = fs.create_download(str(f))
         client = TestClient(_make_app(auth_key="secret"))
-        resp = client.get(f"/mcp/file-dl/{entry['id']}")  # no Authorization header
+        url = f"/mcp/file-dl/{entry['id']}"
+        head = client.head(url)  # no Authorization; HEAD must not spend the id
+        assert head.status_code == 200
+        assert head.content == b""
+        assert head.headers["content-length"] == str(len(payload))
+        assert head.headers["accept-ranges"] == "bytes"
+        assert "attachment" in head.headers["content-disposition"]
+        assert entry["id"] in fs._ITEMS
+        part = client.get(url, headers={"Range": "bytes=0-9"})
+        assert part.status_code == 206
+        assert part.content == payload[:10]
+        assert part.headers["content-range"] == f"bytes 0-9/{len(payload)}"
+        assert entry["id"] in fs._ITEMS
+        resp = client.get(url)
         assert resp.status_code == 200
         assert resp.content == payload
         assert resp.headers["content-type"] == "application/octet-stream"
+        assert resp.headers["accept-ranges"] == "bytes"
         assert "attachment" in resp.headers["content-disposition"]
-        assert fs._ITEMS == {}
-        again = client.get(f"/mcp/file-dl/{entry['id']}")
-        assert again.status_code == 404
-        assert again.json()["error"] == "unknown, used, or expired id"
+        assert entry["id"] in fs._ITEMS  # reusable until expiry
+        again = client.get(url)
+        assert again.status_code == 200 and again.content == payload
 
     def test_download_missing_source_and_expired(self, monkeypatch, tmp_path):
         _contact(monkeypatch)
@@ -231,12 +289,14 @@ class TestDownloadRoute:
         entry = fs.create_download(str(f))
         f.unlink()
         client = TestClient(_make_app())
-        resp = client.get(f"/mcp/file-dl/{entry['id']}")
+        url = f"/mcp/file-dl/{entry['id']}"
+        resp = client.get(url)
         assert resp.status_code == 404 and "source file not found" in resp.json()["error"]
-        f.write_bytes(b"x")
-        entry = fs.create_download(str(f))
+        f.write_bytes(b"x")  # the entry is reusable if the file comes back
+        assert client.get(url).status_code == 200
         fs._ITEMS[entry["id"]]["expires"] = time.time() - 1
-        assert client.get(f"/mcp/file-dl/{entry['id']}").status_code == 404
+        expired = client.get(url)
+        assert expired.status_code == 404 and expired.json()["error"] == "unknown or expired id"
         assert entry["id"] not in fs._ITEMS
 
     def test_wrong_kind_does_not_consume(self, monkeypatch, tmp_path):
@@ -324,9 +384,36 @@ class TestUploadRoute:
         assert not list(tmp_path.glob("*.part"))
         assert entry["id"] in fs._ITEMS  # failed attempt is retryable
         monkeypatch.setattr(fs, "run_in_threadpool", run_in_threadpool)
-        entry = fs.create_upload(str(dest))
         resp = client.put(f"/mcp/file-upl/{entry['id']}", content=b"new-data")
         assert resp.status_code == 200 and dest.read_bytes() == b"new-data"
+        assert entry["id"] not in fs._ITEMS
+
+    def test_upload_expected_sha256_mismatch_and_retry(self, monkeypatch, tmp_path):
+        _contact(monkeypatch)
+        dest = tmp_path / "f.bin"
+        dest.write_bytes(b"old")
+        good = b"good-payload"
+        bad = b"bad-payload"
+        good_hash = hashlib.sha256(good).hexdigest()
+        entry = fs.create_upload(str(dest), expected_sha256=good_hash)
+        client = TestClient(_make_app())
+        url = f"/mcp/file-upl/{entry['id']}"
+        resp = client.put(url, content=bad)
+        assert resp.status_code == 422
+        body = resp.json()
+        assert body["error"] == "sha256 mismatch"
+        assert body["expected"] == good_hash
+        assert body["actual"] == hashlib.sha256(bad).hexdigest()
+        assert body["bytes"] == len(bad)
+        assert dest.read_bytes() == b"old"  # destination untouched on mismatch
+        assert not list(tmp_path.glob("*.part"))
+        assert entry["id"] in fs._ITEMS  # mismatch is retryable
+        resp = client.put(url, content=good)
+        assert resp.status_code == 200
+        assert resp.json()["sha256"] == good_hash
+        assert dest.read_bytes() == good
+        assert entry["id"] not in fs._ITEMS
+        assert client.put(url, content=good).status_code == 404
 
     def test_upload_directory_and_insufficient_space(self, monkeypatch, tmp_path):
         _contact(monkeypatch)
