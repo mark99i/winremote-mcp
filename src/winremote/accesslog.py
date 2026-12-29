@@ -134,11 +134,12 @@ class AccessLogMiddleware:
             elapsed = time.perf_counter() - started
             label = describe_request(method, path, body)
             status = status_code if status_code is not None else (500 if error_text else "?")
+            # Fixed-width columns + tabs keep the console output aligned as a table.
             parts = [
-                _client_label(scope),
-                label or "-",
-                f"{method.upper()} {path}",
-                str(status),
+                f"{_client_label(scope):<21}",
+                f"{label or '-':<26}",
+                f"{method.upper()} {path:<12}",
+                f"{status:<3}",
                 f"{elapsed:.3f}s",
             ]
             if error_text:

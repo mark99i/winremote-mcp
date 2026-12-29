@@ -103,8 +103,9 @@ class TestAccessLogMiddleware:
         assert sent[0]["status"] == 200
         assert len(fake.lines) == 1
         line = fake.lines[0]
+        assert "\t" in line
         assert re.fullmatch(
-            r"192\.168\.10\.7:41504\ttool=Shell\tPOST /mcp\t200\t\d+\.\d{3}s",
+            r"192\.168\.10\.7:41504\s+tool=Shell\s+POST /mcp\s+200\s+\d+\.\d{3}s",
             line,
         ), line
 
@@ -120,7 +121,7 @@ class TestAccessLogMiddleware:
         _, send = _collector_send()
         _run(AccessLogMiddleware(app, access_logger=fake)(_scope(), _receive_chunks([(body, False)]), send))
         assert "method=tools/list" in fake.lines[0]
-        assert "\tPOST /mcp\t200\t" in fake.lines[0]
+        assert "\t" in fake.lines[0] and "POST /mcp" in fake.lines[0] and "200" in fake.lines[0]
 
     def test_non_mcp_request_logged(self):
         async def app(scope, receive, send):
@@ -130,7 +131,8 @@ class TestAccessLogMiddleware:
         fake = _FakeLogger()
         _, send = _collector_send()
         _run(AccessLogMiddleware(app, access_logger=fake)(_scope("GET", "/health"), _receive_chunks([]), send))
-        assert re.fullmatch(r"192\.168\.10\.7:41504\t-\tGET /health\t200\t\d+\.\d{3}s", fake.lines[0])
+        assert "\t" in fake.lines[0]
+        assert re.fullmatch(r"192\.168\.10\.7:41504\s+-\s+GET /health\s+200\s+\d+\.\d{3}s", fake.lines[0])
 
     def test_error_logged_and_reraised(self):
         async def app(scope, receive, send):
@@ -141,7 +143,7 @@ class TestAccessLogMiddleware:
         with pytest.raises(RuntimeError, match="boom"):
             _run(AccessLogMiddleware(app, access_logger=fake)(_scope(), _receive_chunks([]), send))
         line = fake.lines[0]
-        assert "\t500\t" in line and "error=RuntimeError: boom" in line
+        assert "500" in line and "error=RuntimeError: boom" in line
 
 
 def test_setup_access_logging_formats_timestamp():
