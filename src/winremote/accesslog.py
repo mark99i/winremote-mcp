@@ -19,7 +19,7 @@ def setup_access_logging(stream=None) -> None:
     logger.propagate = False
     if not logger.handlers:
         handler = logging.StreamHandler(stream or sys.stdout)
-        handler.setFormatter(logging.Formatter("%(asctime)s | %(message)s", datefmt="%Y-%m-%d %H:%M:%S"))
+        handler.setFormatter(logging.Formatter("%(asctime)s\t%(message)s", datefmt="%Y-%m-%d %H:%M:%S"))
         logger.addHandler(handler)
 
 
@@ -69,7 +69,7 @@ class AccessLogMiddleware:
     gets a single line with timestamp, client, tool/method, HTTP status and
     duration, e.g.::
 
-        2026-12-30 00:20:15 | 192.168.10.7:41504 | tool=Shell | POST /mcp | 200 | 0.342s
+        2026-12-30 00:20:15\t192.168.10.7:41504\ttool=Shell\tPOST /mcp\t200\t0.342s
     """
 
     def __init__(self, app, *, access_logger: logging.Logger | None = None):
@@ -134,12 +134,13 @@ class AccessLogMiddleware:
             elapsed = time.perf_counter() - started
             label = describe_request(method, path, body)
             status = status_code if status_code is not None else (500 if error_text else "?")
-            parts = [_client_label(scope)]
-            if label:
-                parts.append(label)
-            parts.append(f"{method.upper()} {path}")
-            parts.append(str(status))
-            parts.append(f"{elapsed:.3f}s")
+            parts = [
+                _client_label(scope),
+                label or "-",
+                f"{method.upper()} {path}",
+                str(status),
+                f"{elapsed:.3f}s",
+            ]
             if error_text:
                 parts.append(f"error={error_text}")
-            self.logger.info(" | ".join(parts))
+            self.logger.info("\t".join(parts))

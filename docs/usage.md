@@ -40,19 +40,20 @@ winremote-mcp --host 0.0.0.0
 ### Access logs
 
 HTTP transport emits one informative access line per request — local timestamp,
-client `ip:port`, invoked tool (or MCP method), HTTP status and duration — while
-uvicorn's generic `INFO: ... "POST /mcp HTTP/1.1" 200 OK` access line is disabled:
+client `ip:port`, invoked tool (or MCP method, `-` for non-MCP), HTTP method/path,
+status and duration — tab-separated so the console shows it as a table. Uvicorn's
+generic `INFO: ... "POST /mcp HTTP/1.1" 200 OK` access line is disabled:
 
 ```
-2026-12-30 00:10:38 | 192.168.10.7:40200 | tool=Shell | POST /mcp | 200 | 0.626s
-2026-12-30 00:10:38 | 192.168.10.7:40724 | method=tools/list | POST /mcp | 200 | 0.006s
-2026-12-30 00:10:38 | 192.168.10.7:40126 | GET /health | 200 | 0.001s
+2026-12-30 00:10:38	192.168.10.7:40200	tool=Shell	POST /mcp	200	0.626s
+2026-12-30 00:10:38	192.168.10.7:40724	method=tools/list	POST /mcp	200	0.006s
+2026-12-30 00:10:38	192.168.10.7:40126	-	GET /health	200	0.001s
 ```
 
 The tool name is taken from the JSON-RPC `tools/call` body (replayed unchanged
 downstream); batch calls list all tools (`tool=Shell,Ping`); non-MCP requests log
-method/path; auth failures still log the parsed tool with status 401. Uvicorn
-startup/error lines are unchanged.
+`-` in the tool column; auth failures still log the parsed tool with status 401.
+Uvicorn startup/error lines are unchanged.
 
 
 ## MCP Client Configuration

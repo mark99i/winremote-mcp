@@ -104,7 +104,7 @@ class TestAccessLogMiddleware:
         assert len(fake.lines) == 1
         line = fake.lines[0]
         assert re.fullmatch(
-            r"192\.168\.10\.7:41504 \| tool=Shell \| POST /mcp \| 200 \| \d+\.\d{3}s",
+            r"192\.168\.10\.7:41504\ttool=Shell\tPOST /mcp\t200\t\d+\.\d{3}s",
             line,
         ), line
 
@@ -120,7 +120,7 @@ class TestAccessLogMiddleware:
         _, send = _collector_send()
         _run(AccessLogMiddleware(app, access_logger=fake)(_scope(), _receive_chunks([(body, False)]), send))
         assert "method=tools/list" in fake.lines[0]
-        assert "| POST /mcp | 200 |" in fake.lines[0]
+        assert "\tPOST /mcp\t200\t" in fake.lines[0]
 
     def test_non_mcp_request_logged(self):
         async def app(scope, receive, send):
@@ -130,7 +130,7 @@ class TestAccessLogMiddleware:
         fake = _FakeLogger()
         _, send = _collector_send()
         _run(AccessLogMiddleware(app, access_logger=fake)(_scope("GET", "/health"), _receive_chunks([]), send))
-        assert re.fullmatch(r"192\.168\.10\.7:41504 \| GET /health \| 200 \| \d+\.\d{3}s", fake.lines[0])
+        assert re.fullmatch(r"192\.168\.10\.7:41504\t-\tGET /health\t200\t\d+\.\d{3}s", fake.lines[0])
 
     def test_error_logged_and_reraised(self):
         async def app(scope, receive, send):
@@ -141,7 +141,7 @@ class TestAccessLogMiddleware:
         with pytest.raises(RuntimeError, match="boom"):
             _run(AccessLogMiddleware(app, access_logger=fake)(_scope(), _receive_chunks([]), send))
         line = fake.lines[0]
-        assert "| 500 |" in line and "error=RuntimeError: boom" in line
+        assert "\t500\t" in line and "error=RuntimeError: boom" in line
 
 
 def test_setup_access_logging_formats_timestamp():
@@ -152,10 +152,10 @@ def test_setup_access_logging_formats_timestamp():
     try:
         logger.handlers.clear()
         setup_access_logging(stream)
-        logger.info("192.168.10.7:1 | tool=Shell | POST /mcp | 200 | 0.010s")
+        logger.info("192.168.10.7:1\ttool=Shell\tPOST /mcp\t200\t0.010s")
         out = stream.getvalue()
-        assert re.match(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} \| ", out), out
-        assert "192.168.10.7:1 | tool=Shell | POST /mcp | 200 | 0.010s\n" in out, out
+        assert re.match(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\t", out), out
+        assert "192.168.10.7:1\ttool=Shell\tPOST /mcp\t200\t0.010s\n" in out, out
     finally:
         logger.handlers.clear()
         logger.handlers.extend(old_handlers)
