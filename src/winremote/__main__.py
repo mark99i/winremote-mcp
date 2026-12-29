@@ -153,6 +153,7 @@ def Snapshot(
     quality: int = 75,
     max_width: int = 0,
     monitor: int = 0,
+    uia: bool | str = True,
 ) -> list:
     """Capture desktop screenshot, window list, and interactive UI elements.
 
@@ -161,6 +162,9 @@ def Snapshot(
         quality: JPEG quality 1-100 (default 75). Lower = smaller.
         max_width: Max image width in pixels. 0=native resolution (default). Set to e.g. 1920 to downscale.
         monitor: Monitor to capture. 0=all monitors (default), 1/2/3=specific monitor.
+        uia: Enumerate interactive elements via UI Automation (default True).
+            Set False only if UIA causes problems (slow / hangs / app not
+            supported); False uses the legacy Win32 child-window enumeration.
 
     Returns a list containing:
     - Screenshot image as JPEG (if use_vision=True)
@@ -194,16 +198,43 @@ def Snapshot(
             win_lines.append(f"  [{w.handle}] {w.title} ({w.width}x{w.height} at {w.rect[0]},{w.rect[1]})")
 
         # Interactive elements from foreground window
-        elements = desktop.get_interactive_elements()
+        use_uia = _tobool(uia)
+        elements = desktop.get_interactive_elements(use_uia=use_uia, limit=50)
         if elements:
             win_lines.append("")
-            win_lines.append("**Interactive Elements (foreground window):**")
+            if elements[0].get("uia"):
+                win_lines.append("**Interactive Elements (foreground window, UIA):**")
+            else:
+                win_lines.append("**Interactive Elements (foreground window):**")
+                note = elements[0].get("fallback_note")
+                if note:
+                    win_lines.append(f"  (UIA fallback: {note})")
             for el in elements[:50]:  # limit
                 r = el["rect"]
                 cx = (r["left"] + r["right"]) // 2
                 cy = (r["top"] + r["bottom"]) // 2
-                label = el["text"] or el["class"]
-                win_lines.append(f"  [{el['index']}] {label} — center ({cx},{cy})")
+                if el.get("uia"):
+                    ctype = el.get("control_type") or el.get("class") or "element"
+                    if el.get("localized_type"):
+                        ctype = f"{ctype} ({el['localized_type']})"
+                    name = el.get("name") or ""
+                    label = f"{ctype} '{name}'" if name else ctype
+                    extra = []
+                    if el.get("class"):
+                        extra.append(f"class {el['class']}")
+                    if el.get("automation_id"):
+                        extra.append(f"id {el['automation_id']}")
+                    if el.get("help_text"):
+                        extra.append(f"tip '{el['help_text'][:40]}'")
+                    suffix = f" [{', '.join(extra)}]" if extra else ""
+                    win_lines.append(f"  [{el['index']}] {label} — center ({cx},{cy}){suffix}")
+                else:
+                    label = el["text"] or el["class"]
+                    win_lines.append(f"  [{el['index']}] {label} — center ({cx},{cy})")
+        elif use_uia:
+            win_lines.append("")
+            win_lines.append("**Interactive Elements (foreground window, UIA):**")
+            win_lines.append("  (none found — try uia=false for legacy Win32 child-window enumeration)")
 
         parts.append(TextContent(type="text", text="\n".join(win_lines)))
         return parts

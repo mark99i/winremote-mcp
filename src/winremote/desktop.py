@@ -112,13 +112,48 @@ def enumerate_windows() -> list[WindowInfo]:
     return results
 
 
-def get_interactive_elements() -> list[dict]:
-    """Simplified accessibility tree — enumerate child windows with class/text."""
+def get_interactive_elements(use_uia: bool = True, limit: int = 50, handle: int = 0) -> list[dict]:
+    """List interactive elements of a window (foreground window by default).
+
+    With ``use_uia=True`` (default) elements come from UI Automation's Control
+    View; if UIA is unavailable, fails, or finds nothing, the legacy Win32
+    child-window enumeration is used as a fallback.
+    """
     if not HAS_WIN32:
         raise RuntimeError("pywin32 not installed — run `pip install pywin32`")
-    fg = win32gui.GetForegroundWindow()
+    fg = int(handle or 0) or win32gui.GetForegroundWindow()
     if not fg:
         return []
+    fallback_note = None
+    if use_uia:
+        try:
+            from winremote import uia
+
+            found = uia.list_elements(fg, limit=limit)
+            if found:
+                return [
+                    {
+                        "index": i,
+                        "uia": True,
+                        "class": it["class_name"],
+                        "text": it["name"],
+                        "name": it["name"],
+                        "control_type": it["control_type"],
+                        "localized_type": it["localized_type"],
+                        "automation_id": it["automation_id"],
+                        "help_text": it["help_text"],
+                        "rect": {
+                            "left": it["rect"]["x"],
+                            "top": it["rect"]["y"],
+                            "right": it["rect"]["x"] + it["rect"]["width"],
+                            "bottom": it["rect"]["y"] + it["rect"]["height"],
+                        },
+                    }
+                    for i, it in enumerate(found, 1)
+                ]
+            fallback_note = "no UIA elements found" if found == [] else (uia.last_error() or "UIA unavailable")
+        except Exception as exc:
+            fallback_note = f"{type(exc).__name__}: {exc}"
     elements: list[dict] = []
     idx = [0]
 
@@ -132,14 +167,16 @@ def get_interactive_elements() -> list[dict]:
         except Exception:
             return True
         idx[0] += 1
-        elements.append(
-            {
-                "index": idx[0],
-                "class": cls,
-                "text": text,
-                "rect": {"left": rect[0], "top": rect[1], "right": rect[2], "bottom": rect[3]},
-            }
-        )
+        element = {
+            "index": idx[0],
+            "uia": False,
+            "class": cls,
+            "text": text,
+            "rect": {"left": rect[0], "top": rect[1], "right": rect[2], "bottom": rect[3]},
+        }
+        if fallback_note:
+            element["fallback_note"] = fallback_note
+        elements.append(element)
         return True
 
     try:

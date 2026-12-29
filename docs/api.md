@@ -10,14 +10,20 @@ WinRemote MCP provides 40+ tools organized into categories. All tools return str
 Capture screenshot with optional compression and window information.
 
 **Parameters:**
-- `quality` (int, 1-100): JPEG quality, default 85
+- `quality` (int, 1-100): JPEG quality, default 75
 - `max_width` (int): Resize width while preserving aspect ratio
 - `monitor` (int): Monitor number (1, 2, etc.), default captures all
+- `uia` (bool): Enumerate interactive elements via UI Automation, default true.
+  Set false only if UIA causes problems (slow/hangs/app not supported); false
+  uses the legacy Win32 child-window enumeration.
 
 **Returns:**
 - Base64 encoded JPEG image
 - Window list with titles and positions
-- UI element information
+- Interactive elements: with UIA (default) name, control type (programmatic and
+  localized), class, automation id, tooltip and center coordinates; with
+  `uia=false` the legacy Win32 class/text list (UIA failures automatically fall
+  back to Win32 and are noted in the output)
 
 **Example:**
 ```json
