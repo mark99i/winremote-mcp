@@ -618,7 +618,13 @@ def KillProcess(pid: int = 0, name: str = "") -> str:
     )
 )
 def GetSystemInfo() -> str:
-    """Get system information: CPU, memory, disk, network, uptime."""
+    """Get first-contact system info: host/FQDN, user, privileges (elevated/admin group/integrity),
+    Windows session state and derived `gui: yes/no` (interactive desktop available), screen
+    resolution/DPI, power source (AC/battery, charge, remaining), virtualization (guest flag and
+    hypervisor type), all disks (SSD/HDD or likely, bus/model, usage), locale/code pages/timezone,
+    plus CPU, memory, network and uptime. Use before GUI automation to check `gui: yes` on an
+    unfamiliar or possibly disconnected/locked session.
+    """
     try:
         return process_mgr.get_system_info()
     except Exception as e:

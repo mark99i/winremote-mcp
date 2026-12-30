@@ -282,3 +282,23 @@ class TestSystemInfoOutput:
         ):
             assert idx[key] < idx["**CPU"]
         assert idx["**Disks"] < idx["**Network"] < idx["**Uptime"]
+
+
+def test_tool_description_mentions_key_fields():
+    from winremote.__main__ import GetSystemInfo
+
+    doc = (GetSystemInfo.__doc__ or "").lower()
+    for needle in (
+        "host",
+        "user",
+        "privileges",
+        "session",
+        "gui",
+        "screen",
+        "power",
+        "virtualization",
+        "disks",
+        "uptime",
+        "locale",
+    ):
+        assert needle in doc, f"tool description missing {needle!r}"
