@@ -11,7 +11,7 @@ Capture screenshot with optional compression and window information.
 
 **Parameters:**
 - `quality` (int, 1-100): JPEG quality, default 75
-- `max_width` (int): Resize width while preserving aspect ratio
+- `max_width` (int): Max output width in pixels while preserving aspect ratio; default **0 = native resolution** (no downscale; e.g. `1920` to downscale)
 - `monitor` (int): Monitor number (1, 2, etc.), default captures all
 - `window` (int): Window handle to capture; captures the on-screen area of that window
 - `region` (list `[x, y, w, h]`): Screen region to capture in absolute screen coordinates (mutually exclusive with `window`)

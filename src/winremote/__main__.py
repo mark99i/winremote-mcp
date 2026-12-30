@@ -282,6 +282,10 @@ def Snapshot(
     the scale factor and the screen-to-image coordinate mapping; grid labels
     also use screen coordinates.
 
+    Defaults: quality=75, max_width=0 (native resolution — no downscale; set e.g.
+    1920 to downscale), monitor=0 (all monitors), grid=false, grid_step=100,
+    uia=true.
+
     Args:
         use_vision: Include screenshot image (default True). The image is
             also captured when only `save_path` is given.
