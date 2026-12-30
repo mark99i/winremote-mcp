@@ -763,3 +763,14 @@ class TestShellExitCode:
         decoded = base64.b64decode(args[-1]).decode("utf-16-le")
         assert decoded.startswith(__main__._PS_UTF8_DEFAULTS_PRELUDE)
         assert decoded.endswith("Write-Output 1" + __main__._PS_EXIT_CODE_POSTLUDE)
+
+
+def test_decode_win_strips_utf8_bom():
+    from winremote.__main__ import _decode_ps_stderr, _decode_win
+
+    assert _decode_win(b"\xef\xbb\xbfok\r\n") == "ok\r\n"
+    assert _decode_win("\ufeffpath") == "path"
+    # PowerShell 2.0 on Windows 7 can prefix stdout/stderr with a UTF-8 BOM.
+    err = _decode_ps_stderr(b'\xef\xbb\xbf#< CLIXML\r\n<Objs><S S="Error">boom</S></Objs>')
+    assert err == "boom\n"
+    assert "\ufeff" not in err

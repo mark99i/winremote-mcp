@@ -638,6 +638,13 @@ def _format_hardware_label(signals: dict[str, object]) -> str | None:
     return None
 
 
+def _effective_hypervisor_present(guest: bool | None, hypervisor_present: bool | None) -> bool | None:
+    """A detected guest always implies a hypervisor; WMI lacks HypervisorPresent on Win7."""
+    if hypervisor_present is None and guest is True:
+        return True
+    return hypervisor_present
+
+
 def _format_virtualization(
     guest: bool | None,
     vm_type: str | None,
@@ -673,6 +680,7 @@ def _get_virtualization_info() -> str:
     hp = wmi.get("HypervisorPresent")
     if not isinstance(hp, bool):
         hp = None
+    hp = _effective_hypervisor_present(guest, hp)
     return _format_virtualization(guest, vm_type, hp, _format_hardware_label(signals))
 
 
@@ -837,6 +845,33 @@ def _trim_enabled(device: str) -> bool | None:
     return None
 
 
+def _parse_legacy_disk_lines(text: str) -> list[dict[str, object]]:
+    """Parse `Win32_DiskDrive` fallback lines: ``index|interface|model|size`` (PS2.0-compatible)."""
+    disks: list[dict[str, object]] = []
+    for raw_line in (text or "").lstrip("\ufeff").splitlines():
+        line = raw_line.strip().lstrip("\ufeff")
+        parts = line.split("|")
+        if len(parts) != 4:
+            continue
+        index, interface, model, size_text = (part.strip() for part in parts)
+        if not index.isdigit():
+            continue
+        try:
+            size = int(size_text)
+        except ValueError:
+            continue
+        disks.append(
+            {
+                "DeviceID": index,
+                "FriendlyName": model,
+                "MediaType": "",
+                "BusType": interface,
+                "Size": size,
+            }
+        )
+    return disks
+
+
 def _get_physical_disks() -> tuple[dict[str, dict[str, object]], list[dict[str, object]]]:
     """Map drive letter -> physical disk and list physical disks (Windows 8+ Storage cmdlets)."""
     script = (
@@ -869,6 +904,24 @@ def _get_physical_disks() -> tuple[dict[str, dict[str, object]], list[dict[str, 
 
     raw_parts = _as_list(data.get("Partitions"))
     disks = _as_list(data.get("Disks"))
+    if not disks:
+        # Windows 7 / PowerShell 2.0: Storage cmdlets and ConvertTo-Json are unavailable.
+        try:
+            legacy_script = (
+                "[Console]::OutputEncoding=[Text.Encoding]::UTF8; "
+                "Get-WmiObject Win32_DiskDrive | ForEach-Object { "
+                "[string]$_.Index + '|' + [string]$_.InterfaceType + '|' + "
+                "[string]$_.Model + '|' + [string]$_.Size }"
+            )
+            legacy = subprocess.run(
+                ["powershell", "-NoProfile", "-NonInteractive", "-Command", legacy_script],
+                capture_output=True,
+                timeout=15,
+            )
+            legacy_text = legacy.stdout.decode("utf-8-sig", "replace") if legacy.stdout else ""
+            disks = _parse_legacy_disk_lines(legacy_text)
+        except Exception:
+            disks = []
     by_letter: dict[str, dict[str, object]] = {}
     by_number: dict[int, dict[str, object]] = {}
     for disk in disks:

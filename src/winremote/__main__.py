@@ -862,28 +862,33 @@ def _console_output_cp():
     return None
 
 
+def _strip_leading_bom(text: str) -> str:
+    """Drop a leading U+FEFF (PowerShell 2.0 can emit UTF-8 BOM in captured stdout)."""
+    return text[1:] if text.startswith("\ufeff") else text
+
+
 def _decode_win(data, hint=None) -> str:
-    """Decode subprocess output bytes without losing non-UTF-8 text."""
+    """Decode subprocess output bytes without losing non-UTF-8 text (strips leading UTF-8 BOM)."""
     if not data:
         return ""
     if isinstance(data, str):
-        return data
-    # 1) clean UTF-8 always wins
+        return _strip_leading_bom(data)
+    # 1) clean UTF-8 always wins (utf-8-sig strips a leading BOM if present)
     try:
-        return data.decode("utf-8")
+        return _strip_leading_bom(data.decode("utf-8-sig"))
     except UnicodeDecodeError:
         pass
     # 2) console code page hint: strict first...
     if hint:
         try:
-            return data.decode(hint)
+            return _strip_leading_bom(data.decode(hint))
         except (UnicodeDecodeError, LookupError):
             pass
         # ...then near-miss: a few unknown bytes are kept as \xNN hex escapes.
         try:
             s = data.decode(hint, errors="backslashreplace")
             if s.count("\\x") <= 8:
-                return s
+                return _strip_leading_bom(s)
         except (LookupError, UnicodeDecodeError):
             pass
     # 3) blind fallbacks
@@ -891,7 +896,7 @@ def _decode_win(data, hint=None) -> str:
         if enc == hint:
             continue
         try:
-            return data.decode(enc)
+            return _strip_leading_bom(data.decode(enc))
         except (UnicodeDecodeError, LookupError):
             pass
     # 4) last resort: fewest escapes, unknown bytes as \xNN
@@ -905,7 +910,7 @@ def _decode_win(data, hint=None) -> str:
         if best is None or n < best[0]:
             best = (n, s)
     if best is not None:
-        return best[1]
+        return _strip_leading_bom(best[1])
     return repr(data)
 
 
