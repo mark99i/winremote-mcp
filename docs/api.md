@@ -437,15 +437,29 @@ Extract text from screen regions using OCR.
 - Many more...
 
 ### ScreenRecord
-Record screen activity as animated GIF.
+Record the screen (full virtual desktop, monitor, window or region) as an animated GIF.
 
 **Parameters:**
-- `duration` (int): Recording duration in seconds (2-10)
-- `fps` (int): Frames per second, default 5
-- `x` (int, optional): Recording region X
-- `y` (int, optional): Recording region Y
-- `width` (int, optional): Recording region width
-- `height` (int, optional): Recording region height
+- `duration` (float): Recording length in seconds, default 3 (clamped to 0.1–10)
+- `fps` (int): Frames per second, default 5 (clamped to 1–15)
+- `monitor` (int): 0 = full virtual desktop (default), 1/2/3 = specific monitor; ignored when `window` or `region` is set
+- `window` (int): Window handle to capture (as listed in Snapshot); captures its on-screen area; mutually exclusive with `region`
+- `region` (list `[x, y, w, h]` | str): Screen region in absolute screen coordinates (list or `"x,y,w,h"` string); mutually exclusive with `window`
+- `max_width` (int): Max output GIF width in pixels, default 800; `0` = native resolution
+- `cursor` (bool): Draw the mouse cursor arrow into each frame, default true (when the cursor position is available)
+- `save_path` (str): Save the GIF on the Windows host; `.gif` is enforced, a directory/trailing slash creates `screenrecord-YYYYmmdd-HHMMSS.gif` inside it, parent dirs are created
+
+**Returns:**
+- Animated GIF image (`image/gif`)
+- Text summary: target (`full desktop`, `monitor N`, `window [hwnd] 'title'`, `region x=.. y=.. w=.. h=..`), native and output sizes, scale, playback duration (requested shown when it differs, e.g. a single-frame minimum), frame count (captured → GIF frames when identical frames are merged by the GIF optimizer), GIF size, cursor flag and saved path:
+  ```
+  Recorded 1.00s at 5fps — 5 frames, GIF 123.4KB
+  target: region x=100 y=100 w=400 h=300; native 400x300 → 400x300 (scale 1.000); cursor: yes
+  Saved: C:\Temp\rec.gif (126361 bytes)
+  ```
+  For a mostly static screen the optimizer may collapse identical frames (duration is preserved), e.g. `Recorded 1.00s at 3fps — 3 captured → 1 GIF frame, GIF 108.5KB`.
+
+The capture rectangle is fixed at recording start (a moving window is not followed). If capture fails (e.g. disconnected/locked session), ScreenRecord reconnects the session once and retries, like Snapshot/AnnotatedSnapshot; check `GetSystemInfo`'s `Session`/`gui` fields before GUI work. Area outside the virtual screen is clipped to it; errors name the bad region/window/monitor.
 
 ### AnnotatedSnapshot
 Take screenshot with numbered labels on interactive UI elements.

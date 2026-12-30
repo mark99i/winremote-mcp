@@ -2734,38 +2734,78 @@ def OCR(
 def ScreenRecord(
     duration: float = 3.0,
     fps: int = 5,
-    left: int = 0,
-    top: int = 0,
-    right: int = 0,
-    bottom: int = 0,
+    monitor: int = 0,
+    window: int = 0,
+    region: list[int] | str | None = None,
     max_width: int = 800,
+    cursor: bool | str = True,
+    save_path: str = "",
 ) -> list:
-    """Record the screen and return an animated GIF.
+    """Record the screen (full desktop, monitor, window or region) and return an animated GIF.
+
+    Supports cursor overlay, downscaling, saving the GIF on the host, and returns a text summary
+    with target, native/output size and scale, playback duration, frames, GIF size, cursor flag
+    and saved path. The capture rectangle is fixed at recording start; capture failure triggers
+    one session-reconnect retry (like Snapshot). Check GetSystemInfo's Session/gui field before
+    recording on an unfamiliar or possibly disconnected/locked machine.
 
     Args:
-        duration: Recording length in seconds (default 3, max 10).
-        fps: Frames per second (default 5, max 10).
-        left: Left edge of capture region (0 = full screen).
-        top: Top edge of capture region.
-        right: Right edge of capture region.
-        bottom: Bottom edge of capture region.
-        max_width: Max width of output GIF (default 800).
+        duration: Recording length in seconds (default 3, clamped to 0.1–10).
+        fps: Frames per second (default 5, clamped to 1–15).
+        monitor: Monitor to capture: 0 = full virtual desktop, 1/2/3 = specific monitor.
+        window: Window handle to capture (as listed in Snapshot); its on-screen area is used.
+            Mutually exclusive with `region`; ignored when `region` is set.
+        region: Screen region as [x, y, w, h] in absolute screen coordinates (list or "x,y,w,h"
+            string); mutually exclusive with `window`.
+        max_width: Max output GIF width in pixels (default 800; 0 = native resolution).
+        cursor: Draw the mouse cursor arrow into each frame (default True; ignored where the
+            cursor position is unavailable).
+        save_path: Save the GIF on the Windows host; `.gif` is enforced, a directory/trailing
+            slash creates `screenrecord-YYYYmmdd-HHMMSS.gif` inside it.
+
+    Returns a list containing:
+    - Animated GIF image (image/gif)
+    - Text summary: target, native/output size and scale, actual duration, frames, GIF size,
+      cursor flag and saved path. The capture rectangle is fixed at recording start.
     """
     try:
-        duration = min(max(duration, 0.1), 10.0)
-        fps = min(max(fps, 1), 10)
-        region = {}
-        if left or top or right or bottom:
-            region = {"left": left, "top": top, "right": right, "bottom": bottom}
-        b64 = recording.record_screen(duration=duration, fps=fps, max_width=max_width, **region)
-        size_kb = (len(b64) * 3 // 4) // 1024
+        duration = min(max(float(duration), recording.MIN_DURATION), recording.MAX_DURATION)
+        fps = min(max(int(fps), recording.MIN_FPS), recording.MAX_FPS)
+        max_width = max(0, int(max_width))
+        cursor_flag = _tobool(cursor)
+        monitor = int(monitor or 0)
+        window = int(window or 0)
+        parsed_region = _parse_region(region)
+        bbox, target = desktop._resolve_capture_rect(window, parsed_region, monitor)
+
+        def _record():
+            return recording.record_screen(
+                duration=duration,
+                fps=fps,
+                bbox=bbox,
+                target=target,
+                max_width=max_width,
+                cursor=cursor_flag,
+                save_path=save_path,
+            )
+
+        try:
+            b64, meta = _record()
+        except Exception as first_error:
+            # Mirror Snapshot/AnnotatedSnapshot: reconnect a disconnected session once and retry.
+            reconnect_error = _ensure_session_connected()
+            if reconnect_error is not None:
+                raise first_error
+            try:
+                b64, meta = _record()
+            except Exception as retry_error:
+                raise ToolError(f"ScreenRecord error (after session reconnect): {retry_error}") from retry_error
         return [
             ImageContent(type="image", data=b64, mimeType="image/gif"),
-            TextContent(
-                type="text",
-                text=f"Recorded {duration}s at {fps}fps ({size_kb}KB GIF)",
-            ),
+            TextContent(type="text", text=recording.format_summary(meta)),
         ]
+    except ToolError:
+        raise
     except Exception as e:
         raise ToolError(f"ScreenRecord error: {e}") from e
 
