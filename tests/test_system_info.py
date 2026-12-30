@@ -302,3 +302,31 @@ def test_tool_description_mentions_key_fields():
         "locale",
     ):
         assert needle in doc, f"tool description missing {needle!r}"
+
+
+class TestW7Compat:
+    def test_effective_hypervisor_present_infers_yes_for_guest(self):
+        # Win7 WMI has no HypervisorPresent; a detected guest still implies a hypervisor.
+        assert sysinfo._effective_hypervisor_present(True, None) is True
+        assert sysinfo._effective_hypervisor_present(True, False) is False
+        assert sysinfo._effective_hypervisor_present(False, None) is None
+        assert sysinfo._effective_hypervisor_present(None, None) is None
+
+    def test_parse_legacy_disk_lines(self):
+        text = (
+            "\ufeff0|SCSI|Red Hat VirtIO SCSI Disk Device|68713989120\r\n"
+            "junk line\r\n"
+            "1|IDE|WDC WD6400AARS|640135028736\r\n"
+            "2|USB|Bad size|nope\r\n"
+        )
+        disks = sysinfo._parse_legacy_disk_lines(text)
+        assert len(disks) == 2
+        assert disks[0] == {
+            "DeviceID": "0",
+            "FriendlyName": "Red Hat VirtIO SCSI Disk Device",
+            "MediaType": "",
+            "BusType": "SCSI",
+            "Size": 68713989120,
+        }
+        assert disks[1]["FriendlyName"] == "WDC WD6400AARS" and disks[1]["Size"] == 640135028736
+        assert sysinfo._parse_legacy_disk_lines("") == []
