@@ -187,14 +187,16 @@ Terminate a process by PID or name.
 - `force` (bool): Force kill, default false
 
 ### GetSystemInfo
-Retrieve system information.
+Retrieve system information — first-contact identity/capability facts plus resource stats.
 
 **Returns:**
-- OS version and architecture
-- CPU information and usage
-- Memory statistics
-- Disk space
-- Network interfaces
+- `System`: OS version/release and architecture
+- `Host`: computer name (and DNS/FQDN suffix when it differs)
+- `User`: current user as `DOMAIN\user` (or plain user on non-Windows)
+- `Privileges`: whether the process is elevated, whether the user is in Administrators, and the Windows integrity level (e.g. `administrator — elevated, admin group: yes, integrity: High`; `administrator (UAC-limited) — not elevated, ...`; `standard user — ...`); on POSIX `root (elevated)` / `non-root`
+- `Screen`: primary resolution, virtual desktop size and monitor count (when multiple/different), and DPI/scale (e.g. `1280x800 (primary), 1 monitor, DPI 96 (100%)`); `n/a (non-Windows)` on POSIX
+- `Locale`: Windows UI/system/regional locale names with LCID mapping (`ru_RU`), ANSI/OEM/console code pages, Python's preferred encoding, and timezone (e.g. `UI ru_RU, system ru_RU, regional ru_RU; ANSI 1251 / OEM 866 / console 65001; Python utf-8; TZ UTC+03:00 (RTZ 2 (зима))`); non-Windows reports locale/encoding/timezone
+- `CPU` usage and core count, `Memory` statistics, `Disk` usage, `Network` counters, `Uptime` (with boot time)
 
 ### RegRead
 Read Windows Registry value.
