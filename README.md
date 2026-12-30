@@ -543,7 +543,7 @@ See [SECURITY.md](SECURITY.md) for the full security guide.
 | SetClipboard | Write clipboard |
 | ListProcesses | Process list with CPU/memory |
 | KillProcess | Kill process by PID or name |
-| GetSystemInfo | System information |
+| GetSystemInfo | System info: host/user/privileges/session+GUI/power/virtualization/screen/locale, disks (SSD/HDD), CPU, memory, network, uptime |
 | Notification | Windows toast notification |
 | LockScreen | Lock workstation |
 | ReconnectSession | Reconnect disconnected Windows desktop session to console |

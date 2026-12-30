@@ -316,14 +316,21 @@ Terminate a process by PID or name.
 - `force` (bool): Force kill, default false
 
 ### GetSystemInfo
-Retrieve system information.
+Retrieve system information — first-contact identity/capability facts plus resource stats.
 
 **Returns:**
-- OS version and architecture
-- CPU information and usage
-- Memory statistics
-- Disk space
-- Network interfaces
+- `System`: OS version/release and architecture
+- `Host`: computer name (and DNS/FQDN suffix when it differs)
+- `User`: current user as `DOMAIN\user` (or plain user on non-Windows)
+- `Privileges`: whether the process is elevated, whether the user is in Administrators, and the Windows integrity level (e.g. `administrator — elevated, admin group: yes, integrity: High`; `administrator (UAC-limited) — not elevated, ...`; `standard user — ...`); on POSIX `root (elevated)` / `non-root`
+- `Session`: current Windows session id, station name, state and derived GUI availability — e.g. `1 · Console · interactive · screen: unlocked · gui: yes`; `2 · RDP-Tcp#72 · disconnected · screen: n/a · gui: no (session disconnected)`; `1 · Console · interactive · screen: locked · gui: no (screen locked)`. `gui: yes` means an interactive unlocked desktop is available for Snapshot/click/type; check this before GUI calls on a session that may be disconnected or locked
+- `Screen`: primary resolution, virtual desktop size and monitor count (when multiple/different), and DPI/scale (e.g. `1280x800 (primary), 1 monitor, DPI 96 (100%)`); `n/a (non-Windows)` on POSIX
+- `Power`: power source and battery state — `AC (no battery)` (desktop/VM), `AC (battery 100%, fully charged)`, `AC (battery 80%, charging)`, `battery 43% (discharging, ~1h 20m left)`, `battery 5% (critical)`; useful for explaining sleep/disconnects on laptops
+- `Virtualization`: whether this is a VM and its hypervisor type, plus the Windows `HypervisorPresent` flag — e.g. `yes — KVM/QEMU (Proxmox VE); hypervisor present: yes`, `no — physical (ASUSTeK COMPUTER INC. PRIME B650M-A); hypervisor present: yes`, `no — physical; hypervisor present: no`. Note: `hypervisor present: yes` on a physical machine means Hyper-V/WSL virtualization is enabled on the host; it does not make the machine a guest
+- `Locale`: Windows UI/system/regional locale names with LCID mapping (`ru_RU`), ANSI/OEM/console code pages, Python's preferred encoding, and timezone (e.g. `UI ru_RU, system ru_RU, regional ru_RU; ANSI 1251 / OEM 866 / console 65001; Python utf-8; TZ UTC+03:00 (RTZ 2 (зима))`); non-Windows reports locale/encoding/timezone
+- `CPU` usage and core count, `Memory` statistics
+- `Disks`: **all** logical disks, one per line, each with media type (`SSD`, `HDD`, `likely SSD`, `likely HDD`, `CD/DVD`, `Removable`, `Network`), physical bus/model when available, usage and filesystem — e.g. `- C: SSD (SATA, ADATA SP900) — 89.8% (213.6GB / 237.9GB) [NTFS]`; `- D: likely HDD (SATA, WDC WD6400AARS-003BB1) — 96.5% (575.1GB / 596.2GB) [NTFS]`; `- C: likely SSD (SCSI, Red Hat VirtIO, TRIM) — 65.5% (41.4GB / 63.2GB) [NTFS]`; `- D: CD/DVD — 100.0% (836.7MB / 836.7MB) [CDFS]`. `SSD`/`HDD` are reported when the disk/controller exposes media type or seek-penalty; `likely` is used when inferred heuristically (e.g. TRIM support, NVMe/virtual bus, model hints) because the controller does not expose it
+- `Network` counters, `Uptime` (with boot time)
 
 ### RegRead
 Read Windows Registry value.

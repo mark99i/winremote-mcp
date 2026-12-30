@@ -82,25 +82,7 @@ def kill_process(pid: int = 0, name: str = "") -> str:
 
 
 def get_system_info() -> str:
-    """Return system info: CPU, memory, disk, network, uptime."""
-    import datetime
-    import platform
+    """Return system info: host/user/privileges/screen/locale + CPU, memory, disk, network, uptime."""
+    from winremote.sysinfo import get_system_info as collect
 
-    cpu_pct = psutil.cpu_percent(interval=0.5)
-    cpu_count = psutil.cpu_count()
-    mem = psutil.virtual_memory()
-    disk = psutil.disk_usage("C:\\") if platform.system() == "Windows" else psutil.disk_usage("/")
-    boot = datetime.datetime.fromtimestamp(psutil.boot_time())
-    uptime = datetime.datetime.now() - boot
-
-    net = psutil.net_io_counters()
-
-    lines = [
-        f"**System:** {platform.system()} {platform.release()} ({platform.machine()})",
-        f"**CPU:** {cpu_pct}% ({cpu_count} cores)",
-        f"**Memory:** {mem.percent}% — {mem.used // 1048576}MB / {mem.total // 1048576}MB",
-        f"**Disk (C:):** {disk.percent}% — {disk.used // (1024**3)}GB / {disk.total // (1024**3)}GB",
-        f"**Network:** Sent {net.bytes_sent // 1048576}MB / Recv {net.bytes_recv // 1048576}MB",
-        f"**Uptime:** {str(uptime).split('.')[0]} (boot: {boot.strftime('%Y-%m-%d %H:%M')})",
-    ]
-    return "\n".join(lines)
+    return collect()
