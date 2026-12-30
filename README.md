@@ -136,7 +136,7 @@ Once connected, your AI agent has full Windows control:
 | 🖱️ GUI automation | Click, type, drag — control any Windows app |
 | 🔧 System info | Process list, services, event logs, registry |
 | 📷 OCR | Extract text from any screen region |
-| 🎬 Screen recording | Record desktop activity as GIF |
+| 🎬 Screen recording | Record desktop activity as GIF (monitor/window/region, cursor overlay, save to host) |
 
 ---
 
@@ -281,7 +281,7 @@ For older release notes, see the full [CHANGELOG](CHANGELOG.md).
 - **File Operations** — Read, write, list, search files; binary transfer via base64 encoding
 - **System Administration** — Windows Registry access, service management, scheduled tasks, process control
 - **Network Tools** — Ping hosts, check TCP ports, monitor network connections
-- **Advanced Features** — OCR text extraction, screen recording (GIF), annotated screenshots with UI element labels
+- **Advanced Features** — OCR text extraction, screen recording (GIF with cursor/region/window/monitor and save_path), annotated screenshots with UI element labels
 - **AI Vision Support** — Works with Flutter, Electron, Qt and any UI via AI vision. See [Vision Guide](docs/vision-guide.md)
 - **Security & Auth** — Optional API key authentication, localhost-only binding by default
 
@@ -524,7 +524,7 @@ See [SECURITY.md](SECURITY.md) for the full security guide.
 | HitTest | Describe the UI element at screen coordinates (UIA, Win32 fallback) |
 | AnnotatedSnapshot | Screenshot with numbered labels on interactive elements |
 | OCR | Extract text from screen via OCR (pytesseract or Windows built-in) |
-| ScreenRecord | Record screen activity as animated GIF |
+| ScreenRecord | Record screen activity as animated GIF (full desktop/monitor/window/region, cursor, save_path) |
 | PlaySound | Play audio file on Windows host (.wav/.mp3/.ogg/.wma/.m4a, local path or URL) |
 | **Input** | |
 | Click | Mouse click (left/right/middle, single/double/hover); reports the element under the point when available |
