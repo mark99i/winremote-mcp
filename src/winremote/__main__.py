@@ -2743,6 +2743,12 @@ def ScreenRecord(
 ) -> list:
     """Record the screen (full desktop, monitor, window or region) and return an animated GIF.
 
+    Supports cursor overlay, downscaling, saving the GIF on the host, and returns a text summary
+    with target, native/output size and scale, playback duration, frames, GIF size, cursor flag
+    and saved path. The capture rectangle is fixed at recording start; capture failure triggers
+    one session-reconnect retry (like Snapshot). Check GetSystemInfo's Session/gui field before
+    recording on an unfamiliar or possibly disconnected/locked machine.
+
     Args:
         duration: Recording length in seconds (default 3, clamped to 0.1–10).
         fps: Frames per second (default 5, clamped to 1–15).

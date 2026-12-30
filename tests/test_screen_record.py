@@ -29,6 +29,7 @@ def _meta(**overrides):
         "frames": 15,
         "cursor": True,
         "cursor_frames": 15,
+        "gif_frames": 15,
         "gif_bytes": 2048,
         "saved": None,
     }
@@ -249,7 +250,7 @@ class TestRecording:
         assert meta["region"] == {"x": 0, "y": 0, "width": 100, "height": 50}
         assert meta["native"] == {"width": 100, "height": 50}
         assert meta["image"] == {"width": 100, "height": 50}
-        assert meta["scale"] == 1.0 and meta["frames"] == 3
+        assert meta["scale"] == 1.0 and meta["frames"] == 3 and meta["gif_frames"] == 3
         assert meta["cursor"] is False and meta["cursor_frames"] == 0
         assert meta["saved"] is None
         img = Image.open(io.BytesIO(gif))
@@ -336,6 +337,12 @@ class TestRecording:
         assert "native 1280x800 → 800x500 (scale 0.625); cursor: yes" in text
         assert "Saved: C:\\tmp\\rec.gif (2048 bytes)" in text
         assert "Saved:" not in recording.format_summary(_meta())
+
+    def test_format_summary_collapsed_frames_plural_and_requested(self):
+        text = recording.format_summary(_meta(frames=3, gif_frames=1, duration=0.5, requested_duration=0.3))
+        assert "Recorded 0.50s (requested 0.30s) at 5fps — 3 captured → 1 GIF frame, GIF 2.0KB" in text
+        one = recording.format_summary(_meta(frames=1, gif_frames=1, duration=1.0, requested_duration=0.1))
+        assert "1 frame, GIF" in one and "1 frames" not in one
 
 
 def test_tool_description_covers_new_options():

@@ -66,9 +66,19 @@ def format_summary(meta: dict) -> str:
     native = meta.get("native") or {}
     image = meta.get("image") or {}
     cursor = "yes" if meta.get("cursor") else "no"
+    frames = int(meta.get("frames") or 0)
+    gif_frames = int(meta.get("gif_frames") or frames)
+    if gif_frames != frames:
+        frame_text = f"{frames} captured → {gif_frames} GIF frame" + ("s" if gif_frames != 1 else "")
+    else:
+        frame_text = f"{frames} frame" + ("s" if frames != 1 else "")
+    duration = float(meta.get("duration") or 0)
+    requested = meta.get("requested_duration")
+    duration_text = f"{duration:.2f}s"
+    if requested is not None and abs(float(requested) - duration) >= 0.05:
+        duration_text += f" (requested {float(requested):.2f}s)"
     lines = [
-        f"Recorded {meta.get('duration', 0):.2f}s at {meta.get('fps')}fps — "
-        f"{meta.get('frames')} frames, GIF {meta.get('gif_bytes', 0) / 1024:.1f}KB",
+        f"Recorded {duration_text} at {meta.get('fps')}fps — {frame_text}, GIF {meta.get('gif_bytes', 0) / 1024:.1f}KB",
         f"target: {meta.get('target')}; native {native.get('width')}x{native.get('height')} → "
         f"{image.get('width')}x{image.get('height')} (scale {meta.get('scale', 1):.3f}); cursor: {cursor}",
     ]
@@ -153,6 +163,10 @@ def record_screen(
         optimize=True,
     )
     gif_bytes = buf.getvalue()
+    try:
+        gif_frames = int(getattr(Image.open(io.BytesIO(gif_bytes)), "n_frames", 1))
+    except Exception:
+        gif_frames = len(frames)
     saved = _save_gif(gif_bytes, save_path)
     meta = {
         "target": target,
@@ -165,6 +179,7 @@ def record_screen(
         "elapsed": round(elapsed, 2),
         "fps": fps,
         "frames": len(frames),
+        "gif_frames": gif_frames,
         "cursor": bool(cursor),
         "cursor_frames": cursor_frames,
         "gif_bytes": len(gif_bytes),
