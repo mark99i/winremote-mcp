@@ -129,7 +129,7 @@ After setup, you have these MCP tools:
 
 ### System
 - `Shell` — Execute PowerShell commands (with cwd support)
-- `GetSystemInfo` — host/user/privileges/screen/locale, CPU, memory, disk, network, uptime
+- `GetSystemInfo` — host/user/privileges/session+GUI flag/power/virtualization/screen/locale, all disks (SSD/HDD), CPU, memory, network, uptime
 - `ListProcesses` — Process list with CPU/memory
 - `KillProcess` — Kill by PID or name
 
